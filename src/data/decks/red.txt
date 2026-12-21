@@ -1,0 +1,66 @@
+1 Krenko, Mob Boss
+
+1 Goblin Chieftain
+1 Goblin Warchief
+1 Goblin King
+1 Goblin Trashmaster
+1 Goblin Instigator
+1 Goblin Rally
+1 Dragon Fodder
+1 Krenko's Command
+1 Hordeling Outburst
+1 Siege-Gang Commander
+1 Beetleback Chief
+1 Goblin Matron
+1 Skirk Prospector
+1 Goblin Lackey
+1 Battle Squadron
+1 Raging Goblin
+1 Goblin Piledriver
+1 Goblin Bombardment
+1 Impact Tremors
+1 Lightning Bolt
+1 Lightning Strike
+1 Shock
+1 Blasphemous Act
+1 Sol Ring
+1 Arcane Signet
+1 Ruby Medallion
+1 Mind Stone
+1 Fire Diamond
+1 Swiftfoot Boots
+1 Lightning Greaves
+1 Pashalik Mons
+1 Mogg Fanatic
+1 Foundry Street Denizen
+1 Goblin Assailant
+1 Goblin Oriflamme
+1 Trumpet Blast
+1 Goblin Sharpshooter
+1 Chandra's Outrage
+1 Flame Slash
+1 Roast
+1 Fiery Cannonade
+1 Searing Spear
+1 Open Fire
+1 Jaya's Greeting
+1 Lightning-Rig Crew
+1 Hanweir Garrison
+1 Goblin Smuggler
+1 Brazen Freebooter
+1 Goblin Shortcutter
+1 Torch Courier
+1 Hulking Goblin
+1 Goblin Striker
+1 Goblin Brigand
+1 Fanatical Firebrand
+1 Hammer of Purphoros
+1 Fervor
+1 Hobgoblin Bandit Lord
+1 Mogg War Marshal
+1 Empty the Warrens
+1 Goblin Ringleader
+1 Goblin Bushwhacker
+1 Reckless Bushwhacker
+1 Volley Veteran
+36 Mountain
