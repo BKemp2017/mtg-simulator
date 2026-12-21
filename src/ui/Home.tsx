@@ -70,8 +70,8 @@ export function Home({ onStart }: { onStart: (s: Setup) => void }) {
         {err && <p className="alert" role="alert">{err}</p>}
         {busy && !deck && <p className="dim">The first load downloads each card from Scryfall and saves it on this computer. After that it's instant.</p>}
         {deck && <>
-          {deck.offline && <p className="alert">Couldn't reach Scryfall, so this uses the cards saved on this computer.</p>}
-          {deck.missing.length > 0 && <p className="alert">Not found: {deck.missing.join(', ')}. Check the spelling, then edit the list.</p>}
+          {deck.offline && <p className="alert">Couldn't reach Scryfall, so only cards already saved on this computer are shown.{deck.missing.length > 0 && ` ${deck.missing.length} still need to download.`} <button className="btn" onClick={() => void load(cur)}>Try again</button></p>}
+          {!deck.offline && deck.missing.length > 0 && <p className="alert">Not found: {deck.missing.join(', ')}. Check the spelling, then edit the list.</p>}
           {issues.map((i) => <p key={i.text} className={`issue ${i.level}`}>{i.text}</p>)}
           {auto && auto.byHand.length > 0 && <details className="byhand"><summary>{auto.full} of {auto.total} different cards play themselves. {auto.byHand.length} need a hand from you.</summary><p className="dim">When one of these comes up, the game stops, shows you the exact words, and lets you apply them.</p><ul>{auto.byHand.map((b) => <li key={b.name}><b>{b.name}</b> {b.text.join(' ')}</li>)}</ul></details>}
           <section className="cmdr"><div className="cmdcards">{deck.commanders.map((c) => <button key={c} className="cardbtn" onClick={() => openArt(getDef(c).name)}><CardImage def={c} size="large" /></button>)}{!deck.commanders.length && <div className="noc">No commander yet</div>}</div>
