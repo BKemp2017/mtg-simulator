@@ -1,42 +1,45 @@
 // Reads who or what an effect applies to, such as "up to two target creatures".
 import type { Filter, Selector, TargetSpec } from '../types.ts';
-import type { Ctx } from './amounts.ts';
+import type { Context } from './amounts.ts';
 import { parseFilter } from './filters.ts';
-import { N, NUMS } from './words.ts';
+import { NUMBER, pattern, toCount } from './words.ts';
 
-export function parseTarget(src: string): TargetSpec | null {
-  let min = 1,
-    max = 1,
-    text = src.trim(),
-    match: RegExpMatchArray | null;
-  if ((match = text.match(new RegExp(`^(?:each of )?up to (${N}) (?:other )?(?:target )?(.*)$`, 'i')))) {
+export function parseTarget(source: string): TargetSpec | null {
+  let text = source.trim();
+  let min = 1;
+  let max = 1;
+  const upTo = text.match(pattern`^(?:each of )?up to (${NUMBER}) (?:other )?(?:target )?(.*)$`);
+  const several = text.match(/^(two|three|four) target (.*)$/i);
+  if (upTo) {
     min = 0;
-    max = NUMS[match[1].toLowerCase()] ?? +match[1];
-    text = match[2].startsWith('targets') ? 'any target' : 'target ' + match[2];
-  } else if ((match = text.match(new RegExp(`^(two|three|four) target (.*)$`, 'i')))) {
-    min = max = NUMS[match[1].toLowerCase()];
-    text = 'target ' + match[2];
+    max = toCount(upTo[1]);
+    text = upTo[2].startsWith('targets') ? 'any target' : `target ${upTo[2]}`;
+  } else if (several) {
+    min = max = toCount(several[1]);
+    text = `target ${several[2]}`;
   }
   text = text.replace(/^another target /i, 'target other ').replace(/^any other target$/i, 'any target');
   if (/^any targets?$/i.test(text))
     return { filter: { types: ['Creature', 'Planeswalker'] }, players: 'any', min, max };
-  if (!/^target /i.test(text)) return null;
-  text = text.slice(7);
-  if (/^players?$/i.test(text)) return { players: 'any', min, max };
-  if (/^opponents?$/i.test(text)) return { players: 'opponent', min, max };
-  if (/^player or planeswalker$/i.test(text))
-    return { players: 'any', filter: { types: ['Planeswalker'] }, min, max };
-  if (/^opponent or planeswalker$/i.test(text))
-    return { players: 'opponent', filter: { types: ['Planeswalker'] }, min, max };
-  if (/^creature or player$/i.test(text))
+
+  const what = text.match(/^target (.*)$/is)?.[1];
+  if (what === undefined) return null;
+  const withPlayers = what.match(/^(player|opponent)s?(?: or (planeswalker))?$/i);
+  if (withPlayers) {
+    const players = /^player/i.test(withPlayers[1]) ? 'any' : 'opponent';
+    return withPlayers[2]
+      ? { players, filter: { types: ['Planeswalker'] }, min, max }
+      : { players, min, max };
+  }
+  if (/^creature or player$/i.test(what))
     return { players: 'any', filter: { types: ['Creature'] }, min, max };
-  if (/graveyard|spell|ability|\bcards?\b/.test(text)) return null;
-  const filter = parseFilter(text);
+  if (/graveyard|spell|ability|\bcards?\b/.test(what)) return null;
+  const filter = parseFilter(what);
   return filter && { filter, min, max };
 }
 
-export function parseSel(src: string, context: Ctx): Selector | null {
-  const text = src.trim();
+export function parseSelector(source: string, context: Context): Selector | null {
+  const text = source.trim();
   if (/^(~|itself)$/i.test(text)) return { sel: 'ref', ref: 'self' };
   if (
     /^(it|that creature|that permanent|that artifact|that token|them|they|those creatures|that land|this token)$/i.test(
@@ -56,5 +59,15 @@ export function parseSel(src: string, context: Ctx): Selector | null {
   return null;
 }
 
-export const wrapAll = (filter: Filter | null): Selector | null =>
+export const allOf = (filter: Filter | null): Selector | null =>
   filter && (filter.types || filter.subtypes || filter.token !== undefined) ? { sel: 'all', filter } : null;
+
+/** "Goblins you control" -> a filter. A single "Goblin" doesn't count. */
+export const pluralFilter = (text: string): Filter | null =>
+  /^(other )?[a-zA-Z' -]+s\b/.test(text) ? parseFilter(text) : null;
+
+/** Once a clause targets something, a later "it" means that target. */
+export function remember(selector: Selector | null, context: Context): Selector | null {
+  if (selector?.sel === 'target') context.it = 'target';
+  return selector;
+}

@@ -1,7 +1,7 @@
 // Reads costs and mana, such as "{2}, {T}, Sacrifice a creature".
 import type { Cost } from '../types.ts';
 import { parseFilter } from './filters.ts';
-import { N, NUMS } from './words.ts';
+import { NUMBER, pattern, toCount } from './words.ts';
 
 export const TOKEN_TEXT: Record<string, string> = {
   Treasure: '{T}, Sacrifice this token: Add one mana of any color.',
@@ -14,14 +14,19 @@ export const TOKEN_TEXT: Record<string, string> = {
   Junk: '{T}, Sacrifice this token: Exile the top card of your library. You may play that card this turn.',
 };
 
+/** "{2}{R}" -> ['2', 'R'] */
 export function symbols(cost: string): string[] {
-  return [...cost.matchAll(/\{([^}]+)\}/g)].map((m) => m[1].toUpperCase());
+  return [...cost.matchAll(/\{([^}]+)\}/g)].map((match) => match[1].toUpperCase());
 }
 
+/**
+ * What a mana ability makes, one entry per mana, each listing the colors it could be.
+ * ID stands for your commander's colors, and OPP for the colors of an opponent's lands.
+ */
 export function manaUnits(text: string): string[][] | null {
   text = text.trim().replace(/\.$/, '');
   let match: RegExpMatchArray | null;
-  if (/^(\{[WUBRGC]\})+$/.test(text)) return symbols(text).map((x) => [x]);
+  if (/^(\{[WUBRGC]\})+$/.test(text)) return symbols(text).map((color) => [color]);
   if (/^\{[WUBRGC]\}(?:(?:, | or |, or )\{[WUBRGC]\})+$/.test(text)) return [symbols(text)];
   if (/^one mana of any (?:color|type) (?:in your commander's color identity)$/i.test(text)) return [['ID']];
   if (/^one mana of any (?:color|type) that a land an opponent controls could produce$/i.test(text))
@@ -29,34 +34,41 @@ export function manaUnits(text: string): string[][] | null {
   if (/^one mana of any (?:color|type) that a land you control could produce$/i.test(text)) return [['ID']];
   if (/^one mana of any color$/i.test(text)) return [['W', 'U', 'B', 'R', 'G']];
   if ((match = text.match(/^(two|three) mana (?:of any one color|in any combination of colors)$/i)))
-    return Array.from({ length: NUMS[match[1].toLowerCase()] }, () => ['W', 'U', 'B', 'R', 'G']);
+    return Array.from({ length: toCount(match[1]) }, () => ['W', 'U', 'B', 'R', 'G']);
   if ((match = text.match(/^(two|three) mana in any combination of (.+)$/i))) {
-    const u = symbols(match[2]);
-    if (u.length) return Array.from({ length: NUMS[match[1].toLowerCase()] }, () => u);
+    const colors = symbols(match[2]);
+    if (colors.length) return Array.from({ length: toCount(match[1]) }, () => colors);
   }
   return null;
 }
 
+const SACRIFICE = pattern`^sacrifice (${NUMBER}|another) (.+)$`;
+const DISCARD = pattern`^discard (${NUMBER}) cards?$`;
+
+/** Returns null if any part of the cost isn't understood. */
 export function parseCost(text: string): Cost | null {
   const cost: Cost = { mana: [] };
-  for (const p of text.split(/, (?![^{]*\})/).map((x) => x.trim())) {
-    let match: RegExpMatchArray | null;
-    if (/^(\{[^}]+\})+$/.test(p)) {
-      for (const x of symbols(p)) {
-        if (x === 'T') cost.tap = true;
-        else if (x === 'Q') return null;
-        else cost.mana.push(x);
+  for (const part of text.split(/, (?![^{]*\})/).map((piece) => piece.trim())) {
+    const sacrifice = part.match(SACRIFICE);
+    const life = part.match(/^pay (\d+) life$/i);
+    const discard = part.match(DISCARD);
+    if (/^(\{[^}]+\})+$/.test(part)) {
+      for (const symbol of symbols(part)) {
+        if (symbol === 'T') cost.tap = true;
+        else if (symbol === 'Q')
+          return null; // the untap symbol
+        else cost.mana.push(symbol);
       }
-    } else if (/^sacrifice ~$/i.test(p) || /^sacrifice this \w+$/i.test(p)) cost.sacrificeSelf = true;
-    else if ((match = p.match(new RegExp(`^sacrifice (${N}|another) (.+)$`, 'i')))) {
-      const filter = parseFilter(match[2]);
+    } else if (/^sacrifice (?:~|this \w+)$/i.test(part)) cost.sacrificeSelf = true;
+    else if (sacrifice) {
+      const filter = parseFilter(sacrifice[2]);
       if (!filter) return null;
-      if (/another/i.test(match[1])) filter.other = true;
+      const another = /another/i.test(sacrifice[1]);
+      if (another) filter.other = true;
       cost.sacrifice = filter;
-      cost.sacrificeCount = /another/i.test(match[1]) ? 1 : (NUMS[match[1].toLowerCase()] ?? +match[1]);
-    } else if ((match = p.match(/^pay (\d+) life$/i))) cost.life = +match[1];
-    else if ((match = p.match(new RegExp(`^discard (${N}) cards?$`, 'i'))))
-      cost.discard = NUMS[match[1].toLowerCase()] ?? +match[1];
+      cost.sacrificeCount = another ? 1 : toCount(sacrifice[1]);
+    } else if (life) cost.life = +life[1];
+    else if (discard) cost.discard = toCount(discard[1]);
     else return null;
   }
   return cost;

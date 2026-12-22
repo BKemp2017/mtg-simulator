@@ -1,8 +1,22 @@
 // Reads "whenever", "when" and "at the beginning of" abilities.
-import type { Effect, Reference, Trigger, TriggerOn } from '../types.ts';
+import type { Effect, Filter, Reference, Trigger, TriggerOn } from '../types.ts';
 import { parseEffects } from './effects.ts';
 import { parseFilter } from './filters.ts';
-import { N, NUMS, cap } from './words.ts';
+import { NUMBER, capitalize, pattern, toCount } from './words.ts';
+
+/** What the first half of a trigger says: which event it's waiting for. */
+interface Event {
+  on: TriggerOn;
+  subject?: Trigger['subject'];
+  turn?: Trigger['turn'];
+  /** "~ or another creature": it counts itself too. */
+  orSelf?: boolean;
+  combatOnly?: boolean;
+  /** What "it" means in the second half. */
+  it?: Reference;
+  /** "enters or attacks" is really two triggers. */
+  alsoOn?: TriggerOn;
+}
 
 const PHASES: [RegExp, TriggerOn, 'you' | 'opponent' | 'any'][] = [
   [/^the beginning of your upkeep/i, 'upkeep', 'you'],
@@ -12,176 +26,138 @@ const PHASES: [RegExp, TriggerOn, 'you' | 'opponent' | 'any'][] = [
   [/^the beginning of combat on your turn/i, 'combat', 'you'],
   [/^the beginning of each combat/i, 'combat', 'any'],
   [/^the beginning of your (?:precombat |first )?main phase/i, 'main', 'you'],
-  [/^the beginning of (?:your end step)/i, 'end', 'you'],
+  [/^the beginning of your end step/i, 'end', 'you'],
   [/^the beginning of (?:the|each) end step/i, 'end', 'any'],
   [/^the beginning of each opponent's end step/i, 'end', 'opponent'],
 ];
 
-export function parseTrigger(line: string): Trigger | null {
-  const match = line.match(/^(When|Whenever|At) (.+)$/s);
-  if (!match) return null;
-  const rest = match[2];
-  let on: TriggerOn | null = null;
-  let subj: Trigger['subject'];
-  let turn: Trigger['turn'];
-  let selfToo = false;
-  let combatOnly = false;
-  let used = '';
-  let item: Reference = 'self';
-  const batch = /^one or more/i.test(rest);
-  let found: RegExpMatchArray | null;
-  const F = (text: string) =>
-    parseFilter(text.replace(/^(an?|one or more|another) /i, (q) => (/another/i.test(q) ? 'another ' : '')));
-  for (const [re, p, t] of PHASES)
-    if ((found = rest.match(re))) {
-      on = p;
-      turn = t;
-      used = found[0];
-      break;
-    }
-  const T = (re: RegExp, f: (x: RegExpMatchArray) => boolean | void) => {
-    if (on) return;
-    const q = rest.match(re);
-    if (q && f(q) !== false) used = q[0];
-    else if (q) on = null;
-  };
-  const extra: TriggerOn[] = [];
-  T(/^~ enters(?: the battlefield)? or attacks/i, () => {
-    on = 'enters';
-    subj = 'self';
-    extra.push('attacks');
-  });
-  T(/^~ enters(?: the battlefield)? or dies/i, () => {
-    on = 'enters';
-    subj = 'self';
-    extra.push('dies');
-  });
-  T(/^~ enters(?: the battlefield)?(?=,)/i, () => {
-    on = 'enters';
-    subj = 'self';
-  });
-  T(/^~ (?:dies|is put into a graveyard from the battlefield)(?=,)/i, () => {
-    on = 'dies';
-    subj = 'self';
-  });
-  T(/^~ attacks(?: a player| an opponent)?(?=,)/i, () => {
-    on = 'attacks';
-    subj = 'self';
-  });
-  T(/^~ blocks(?=,)/i, () => {
-    on = 'blocks';
-    subj = 'self';
-  });
-  T(/^~ deals (combat )?damage to (?:a player|an opponent)(?=,)/i, (q) => {
-    on = 'damagesPlayer';
-    subj = 'self';
-    combatOnly = !!q[1];
-  });
-  T(/^(?:equipped|enchanted) creature (attacks|dies|deals combat damage to a player)(?=,)/i, (q) => {
-    on = q[1] === 'attacks' ? 'attacks' : q[1] === 'dies' ? 'dies' : 'damagesPlayer';
-    subj = 'attached';
-    item = 'cause';
-  });
-  T(/^~ or (another [^,]+?) (enters|dies|attacks)(?: under your control)?(?=,)/i, (q) => {
-    const filter = F(q[1]);
-    if (!filter) return false;
-    delete filter.other;
-    subj = filter;
-    selfToo = true;
-    on = q[2] === 'enters' ? 'enters' : q[2] === 'dies' ? 'dies' : 'attacks';
-    item = 'cause';
-  });
-  T(
-    /^((?:an?|another|one or more) [^,]+?) (?:enters?)(?: the battlefield)?( under your control)?(?=,)/i,
-    (q) => {
-      const filter = F(q[1]);
-      if (!filter) return false;
-      if (q[2]) filter.controller = 'you';
-      subj = filter;
-      on = 'enters';
-      item = 'cause';
-    },
+/** "another creature you control" -> a filter. */
+const subjectFilter = (text: string): Filter | null =>
+  parseFilter(
+    text.replace(/^(an?|one or more|another) /i, (word) => (/another/i.test(word) ? 'another ' : '')),
   );
-  T(/^((?:an?|another|one or more) (?:[^,]+?)) (dies|die)(?=,)/i, (q) => {
-    const filter = F(q[1]);
-    if (!filter) return false;
-    subj = filter;
-    on = 'dies';
-    item = 'cause';
-  });
-  T(/^((?:an?|another|one or more) [^,]+?) (?:attacks?)(?=,)/i, (q) => {
-    const filter = F(q[1]);
-    if (!filter) return false;
-    subj = filter;
-    on = 'attacks';
-    item = 'cause';
-  });
-  T(/^(an? [^,]+?) deals combat damage to (?:a player|an opponent|one of your opponents)(?=,)/i, (q) => {
-    const filter = F(q[1]);
-    if (!filter) return false;
-    subj = filter;
-    on = 'damagesPlayer';
-    combatOnly = true;
-    item = 'cause';
-  });
-  T(/^you attack(?: with one or more creatures)?(?=,)/i, () => {
-    on = 'youAttack';
-  });
-  T(/^(you|an opponent|a player) casts? (an?|another) (.*?)spell(?=,)/i, (q) => {
-    const filter = q[3].trim() ? F(q[3]) : {};
-    if (!filter) return false;
-    on = 'cast';
-    subj = filter;
-    turn = /you/i.test(q[1]) ? 'you' : /opp/i.test(q[1]) ? 'opponent' : 'any';
-    item = 'cause';
-  });
-  T(/^you gain life(?=,)/i, () => {
-    on = 'gainLife';
-    turn = 'you';
-  });
-  T(/^(you|an opponent) draws? a card(?=,)/i, (q) => {
-    on = 'draws';
-    turn = /you/i.test(q[1]) ? 'you' : 'opponent';
-  });
-  T(/^(you|an opponent) discards? a card(?=,)/i, (q) => {
-    on = 'discards';
-    turn = /you/i.test(q[1]) ? 'you' : 'opponent';
-  });
-  T(/^you sacrifice (an?|another) ([^,]+?)(?=,)/i, (q) => {
-    const filter = F(q[1] + ' ' + q[2]);
-    if (!filter) return false;
-    subj = filter;
-    on = 'sacrificed';
-  });
-  if (!on || !used) return null;
-  let body = rest.slice(used.length).replace(/^,\s*/, '');
-  let cond: Trigger['condition'];
-  const inner =
-    body.match(new RegExp(`^if you control (${N}) or more ([^,]+), `, 'i')) ??
-    body.match(/^if you control (an?) ([^,]+), /i);
-  if (inner) {
-    const filter = parseFilter(inner[2]);
-    if (!filter) return null;
-    filter.controller = 'you';
-    cond = { count: filter, min: NUMS[inner[1].toLowerCase()] ?? +inner[1] };
-    body = body.slice(inner[0].length);
+
+/** An event that happens to some card, which "it" then refers to. Null if the card isn't understood. */
+function eventFor(on: TriggerOn, text: string, more: Partial<Event> = {}): Event | null {
+  const subject = subjectFilter(text);
+  return subject && { on, subject, it: 'cause', ...more };
+}
+
+const whoseTurn = (text: string) => {
+  if (/you/i.test(text)) return 'you';
+  return /opp/i.test(text) ? 'opponent' : 'any';
+};
+const VERBS: Record<string, TriggerOn> = { enters: 'enters', dies: 'dies', attacks: 'attacks' };
+
+/** Tried in order. Each one describes the words between "Whenever" and the first comma. */
+const EVENTS: [RegExp, (match: RegExpMatchArray) => Event | null][] = [
+  [
+    /^~ enters(?: the battlefield)? or attacks/i,
+    () => ({ on: 'enters', subject: 'self', alsoOn: 'attacks' }),
+  ],
+  [/^~ enters(?: the battlefield)? or dies/i, () => ({ on: 'enters', subject: 'self', alsoOn: 'dies' })],
+  [/^~ enters(?: the battlefield)?(?=,)/i, () => ({ on: 'enters', subject: 'self' })],
+  [/^~ (?:dies|is put into a graveyard from the battlefield)(?=,)/i, () => ({ on: 'dies', subject: 'self' })],
+  [/^~ attacks(?: a player| an opponent)?(?=,)/i, () => ({ on: 'attacks', subject: 'self' })],
+  [/^~ blocks(?=,)/i, () => ({ on: 'blocks', subject: 'self' })],
+  [
+    /^~ deals (combat )?damage to (?:a player|an opponent)(?=,)/i,
+    ([, combat]) => ({ on: 'damagesPlayer', subject: 'self', combatOnly: !!combat }),
+  ],
+  [
+    /^(?:equipped|enchanted) creature (attacks|dies|deals combat damage to a player)(?=,)/i,
+    ([, verb]) => ({ on: VERBS[verb] ?? 'damagesPlayer', subject: 'attached', it: 'cause' }),
+  ],
+  [
+    /^~ or (another [^,]+?) (enters|dies|attacks)(?: under your control)?(?=,)/i,
+    ([, who, verb]) => {
+      const event = eventFor(VERBS[verb], who, { orSelf: true });
+      if (event) delete (event.subject as Filter).other;
+      return event;
+    },
+  ],
+  [
+    /^((?:an?|another|one or more) [^,]+?) enters?(?: the battlefield)?( under your control)?(?=,)/i,
+    ([, who, yours]) => {
+      const event = eventFor('enters', who);
+      if (event && yours) (event.subject as Filter).controller = 'you';
+      return event;
+    },
+  ],
+  [/^((?:an?|another|one or more) [^,]+?) (?:dies|die)(?=,)/i, ([, who]) => eventFor('dies', who)],
+  [/^((?:an?|another|one or more) [^,]+?) attacks?(?=,)/i, ([, who]) => eventFor('attacks', who)],
+  [
+    /^(an? [^,]+?) deals combat damage to (?:a player|an opponent|one of your opponents)(?=,)/i,
+    ([, who]) => eventFor('damagesPlayer', who, { combatOnly: true }),
+  ],
+  [/^you attack(?: with one or more creatures)?(?=,)/i, () => ({ on: 'youAttack' })],
+  [
+    /^(you|an opponent|a player) casts? (an?|another) (.*?)spell(?=,)/i,
+    ([, who, , what]) => {
+      const subject = what.trim() ? subjectFilter(what) : {};
+      return subject && { on: 'cast', subject, turn: whoseTurn(who), it: 'cause' };
+    },
+  ],
+  [/^you gain life(?=,)/i, () => ({ on: 'gainLife', turn: 'you' })],
+  [/^(you|an opponent) draws? a card(?=,)/i, ([, who]) => ({ on: 'draws', turn: whoseTurn(who) })],
+  [/^(you|an opponent) discards? a card(?=,)/i, ([, who]) => ({ on: 'discards', turn: whoseTurn(who) })],
+  [
+    /^you sacrifice (an?|another) ([^,]+?)(?=,)/i,
+    ([, article, what]) => eventFor('sacrificed', `${article} ${what}`, { it: 'self' }),
+  ],
+];
+
+/** Finds the event, and how much of the text described it. */
+function readEvent(text: string): { event: Event; length: number } | null {
+  for (const [phase, on, turn] of PHASES) {
+    const match = text.match(phase);
+    if (match) return { event: { on, turn }, length: match[0].length };
   }
-  const oc = body.match(/^(if [^,]+), /i);
-  const { effects, ready } = oc
-    ? { effects: [{ op: 'manual', text: line }] as Effect[], ready: false }
-    : parseEffects(cap(body), true, item);
+  for (const [words, read] of EVENTS) {
+    const match = text.match(words);
+    const event = match && read(match);
+    if (event) return { event, length: match[0].length };
+  }
+  return null;
+}
+
+const COUNT_CONDITION = pattern`^if you control (?:(${NUMBER}) or more|an?) ([^,]+), `;
+
+/** Usually one trigger. Two for "enters or attacks". Null if the event isn't understood. */
+export function parseTriggers(line: string): Trigger[] | null {
+  const rest = line.match(/^(?:When|Whenever|At) (.+)$/s)?.[1];
+  const found = rest && readEvent(rest);
+  if (!found) return null;
+  const { event, length } = found;
+  let body = rest.slice(length).replace(/^,\s*/, '');
+
+  // "if you control two or more Goblins, ..."
+  let condition: Trigger['condition'];
+  const counted = body.match(COUNT_CONDITION);
+  if (counted) {
+    const count = parseFilter(counted[2]);
+    if (!count) return null;
+    count.controller = 'you';
+    condition = { count, min: counted[1] ? toCount(counted[1]) : 1 };
+    body = body.slice(counted[0].length);
+  }
+  const hasOtherCondition = /^if [^,]+, /i.test(body);
+  const byHand: Effect[] = [{ op: 'manual', text: line }];
+  const { effects, ready } = hasOtherCondition
+    ? { effects: byHand, ready: false }
+    : parseEffects(capitalize(body), true, event.it ?? 'self');
+
   const trigger: Trigger = {
-    on,
+    on: event.on,
     text: line,
     effects,
-    subject: subj,
-    orSelf: selfToo,
-    turn,
-    condition: cond,
-    combatOnly,
+    subject: event.subject,
+    orSelf: !!event.orSelf,
+    turn: event.turn,
+    condition,
+    combatOnly: !!event.combatOnly,
     ready,
-    batch,
+    batch: /^one or more/i.test(rest),
   };
-  (trigger as Trigger & { extra?: TriggerOn[] }).extra = extra;
-  return trigger;
+  return event.alsoOn ? [trigger, { ...trigger, on: event.alsoOn }] : [trigger];
 }

@@ -1,181 +1,201 @@
 // Reads abilities that are always on, such as "Other Elves you control get +1/+1".
 import type { Amount, Filter, Script } from '../types.ts';
-import type { Ctx } from './amounts.ts';
-import { numExpr } from './amounts.ts';
+import type { Context } from './amounts.ts';
+import { readAmount } from './amounts.ts';
 import { parseCost } from './costs.ts';
 import { parseFilter } from './filters.ts';
-import { N, NUMS, kwList, n1, toNum } from './words.ts';
+import { NUMBER, fixed, pattern, readKeywords, readNumber, toCount } from './words.ts';
 
+/** Adds the ability to the script. Returns false if some word in it isn't understood. */
+type StaticRule = [pattern: RegExp, add: (match: RegExpMatchArray, script: Script) => boolean | void];
+
+const yours = (text: string): Filter | null => {
+  const filter = parseFilter(text);
+  if (filter) filter.controller = 'you';
+  return filter;
+};
+
+/** Keywords that only exist inside this engine, for abilities that have no name of their own. */
+const keywordRule = (sentence: RegExp, keyword: string): StaticRule => [
+  sentence,
+  (_, script) => void script.keywords.push(keyword),
+];
+
+const RULES: StaticRule[] = [
+  // How it enters
+  [/^~ enters(?: the battlefield)? tapped$/i, (_, { enters }) => void (enters.tapped = true)],
+  [
+    /^~ enters tapped unless you have two or more opponents$/i,
+    (_, { enters }) => {
+      enters.tapped = true;
+      enters.unless = 'twoOpponents';
+    },
+  ],
+  [
+    pattern`^~ enters tapped unless you control (${NUMBER}) or (more|fewer) (.+)$`,
+    ([, number, direction, what], { enters }) => {
+      const count = yours(what);
+      if (!count) return false;
+      enters.tapped = true;
+      enters.unless =
+        direction === 'more' ? { count, min: toCount(number) } : { count, max: toCount(number) };
+    },
+  ],
+  [
+    /^~ enters tapped unless you control an? (.+)$/i,
+    ([, what], { enters }) => {
+      const count = yours(what.replace(/ or an? /g, ' or '));
+      if (!count) return false;
+      enters.tapped = true;
+      enters.unless = { count, min: 1 };
+    },
+  ],
+  [
+    /^As ~ enters, you may pay (\d) life\. If you don't, it enters tapped$/i,
+    ([, life], { enters }) => void (enters.shock = +life),
+  ],
+  [
+    pattern`^~ enters with (${NUMBER}) (\+1/\+1|charge|loyalty|[a-z]+) counters? on it(?: for each (.+))?$`,
+    ([, number, kind, forEach], { enters }) => {
+      let amount: Amount | null = readNumber(number);
+      if (forEach) {
+        const filter = parseFilter(forEach);
+        amount = filter && { kind: 'count', filter };
+      }
+      if (!amount) return false;
+      enters.counters = { amount, kind: kind.toLowerCase() };
+    },
+  ],
+
+  // What things cost
+  [
+    /^This spell costs \{(\d+)\} less to cast for each (.+)$/i,
+    ([, less, what], { statics }) => {
+      const filter = parseFilter(what);
+      if (!filter) return false;
+      statics.push({ kind: 'selfReduce', amount: +less, per: { kind: 'count', filter } });
+    },
+  ],
+  [
+    /^(.+?) spells you cast (with .+?) cost \{(\d+)\} less to cast$/i,
+    ([, what, quality, less], { statics }) => {
+      const filter = parseFilter(`${what} ${quality}`);
+      if (!filter) return false;
+      statics.push({ kind: 'reduce', filter, amount: +less });
+    },
+  ],
+  [
+    /^(?:(.+?) )?spells you cast cost \{(\d+)\} less to cast$/i,
+    ([, what, less], { statics }) => {
+      const filter = what ? parseFilter(what) : {};
+      if (!filter) return false;
+      statics.push({ kind: 'reduce', filter, amount: +less });
+    },
+  ],
+  [
+    /^As an additional cost to cast this spell, (.+)$/i,
+    ([, text], script) => {
+      if (/ or pay /.test(text)) return false; // a choice of costs is left to the player
+      const cost = parseCost(text);
+      if (!cost) return false;
+      script.additionalCost = cost;
+    },
+  ],
+
+  // Permissions and limits
+  [
+    /^You may play (an|two) additional lands? on each of your turns$/i,
+    ([, count], { statics }) => void statics.push({ kind: 'extraLand', amount: toCount(count) }),
+  ],
+  [/^You have no maximum hand size$/i, (_, { statics }) => void statics.push({ kind: 'noMaxHand' })],
+  keywordRule(/^~ can't be blocked$/i, 'unblockable'),
+  keywordRule(/^~ can't block$/i, 'cantblock'),
+  keywordRule(/^~ can block only creatures with flying$/i, 'blockfly'),
+  keywordRule(/^(?:~|This spell) can't be countered$/i, 'uncounterable'),
+  keywordRule(/^~ attacks each (?:combat|turn) if able$/i, 'mustattack'),
+  keywordRule(/^~ doesn't untap during your untap step$/i, 'nountap'),
+  [
+    /^enchanted creature can't attack or block(?:, and its activated abilities can't be activated)?$/i,
+    (_, { statics }) =>
+      void statics.push({
+        kind: 'anthem',
+        filter: 'attached',
+        power: fixed(0),
+        toughness: fixed(0),
+        keywords: ['pacified'],
+      }),
+  ],
+
+  // Power, toughness and keywords
+  [
+    /^~'s (power and toughness are each|power is|toughness is) equal to (.+)$/i,
+    ([text, which, number], { statics }) => {
+      const context: Context = { it: 'self', who: 'you', text, trigger: false };
+      const amount = readAmount(number, context);
+      if (!amount) return false;
+      statics.push({
+        kind: 'setPowerToughness',
+        amount,
+        power: !/^tough/i.test(which),
+        toughness: !/^power is/i.test(which),
+      });
+    },
+  ],
+  [
+    /^(.+?) (?:gets?|get) ([+-])(\d+)\/([+-])(\d+)(?: for each (.+?))?(?: and (?:has|have) (.+))?$/i,
+    ([, what, powerSign, power, toughnessSign, toughness, forEach, abilities], script) => {
+      const keywords = abilities ? readKeywords(abilities) : [];
+      const filter = whoBenefits(what);
+      const thing = forEach ? parseFilter(forEach) : null;
+      if (!keywords || !filter || (forEach && !thing)) return false;
+      const size = (number: string): Amount =>
+        thing ? { kind: 'count', filter: thing, times: +number } : fixed(+number);
+      script.statics.push({
+        kind: 'anthem',
+        filter,
+        power: size(power),
+        toughness: size(toughness),
+        negative: [powerSign === '-', toughnessSign === '-'],
+        keywords,
+      });
+    },
+  ],
+  [
+    /^(.+?) (?:has|have) (.+)$/i,
+    ([, what, abilities], { statics }) => {
+      const keywords = readKeywords(abilities);
+      const filter = keywords && whoBenefits(what);
+      if (!filter) return false;
+      statics.push({
+        kind: 'anthem',
+        filter,
+        power: fixed(0),
+        toughness: fixed(0),
+        negative: [false, false],
+        keywords,
+      });
+    },
+  ],
+];
+
+/** Reads the start of "Other Elves you control get +1/+1". Null if it isn't a clear group of permanents. */
+function whoBenefits(text: string): Filter | 'attached' | 'self' | null {
+  if (/^(equipped|enchanted) (creature|permanent|land)$/i.test(text)) return 'attached';
+  if (text === '~') return 'self';
+  const all = text.match(/^(?:each|all) (.+)$/i);
+  if (!all && /^(target|each|you|it|all\b)/i.test(text)) return null;
+  const filter = parseFilter(all ? all[1] : text);
+  const isClear =
+    filter && (filter.types || filter.subtypes || filter.token !== undefined || filter.commander);
+  return isClear ? filter : null;
+}
+
+/** Returns false if the line isn't an always-on ability, or has a part that isn't understood. */
 export function parseStatic(line: string, script: Script): boolean {
   const text = line.replace(/\.$/, '');
-  let match: RegExpMatchArray | null;
-  const context: Ctx = { it: 'self', who: 'you', text, trigger: false };
-  if (/^~ enters(?: the battlefield)? tapped$/i.test(text)) {
-    script.enters.tapped = true;
-    return true;
-  }
-  if (/^~ enters tapped unless you have two or more opponents$/i.test(text)) {
-    script.enters.tapped = true;
-    script.enters.unless = 'twoOpponents';
-    return true;
-  }
-  if (
-    (match = text.match(new RegExp(`^~ enters tapped unless you control (${N}) or (more|fewer) (.+)$`, 'i')))
-  ) {
-    const filter = parseFilter(match[3]);
-    if (!filter) return false;
-    filter.controller = 'you';
-    const n = NUMS[match[1].toLowerCase()] ?? +match[1];
-    script.enters.tapped = true;
-    script.enters.unless = match[2] === 'more' ? { count: filter, min: n } : { count: filter, max: n };
-    return true;
-  }
-  if ((match = text.match(/^~ enters tapped unless you control (?:an? )(.+)$/i))) {
-    const filter = parseFilter(match[1].replace(/ or an? /g, ' or '));
-    if (!filter) return false;
-    filter.controller = 'you';
-    script.enters.tapped = true;
-    script.enters.unless = { count: filter, min: 1 };
-    return true;
-  }
-  if (/^As ~ enters, you may pay (\d) life\. If you don't, it enters tapped$/i.test(text)) {
-    script.enters.shock = 2;
-    return true;
-  }
-  if (
-    (match = text.match(
-      new RegExp(
-        `^~ enters with (${N}) (\\+1/\\+1|charge|loyalty|[a-z]+) counters? on it(?: for each (.+))?$`,
-        'i',
-      ),
-    ))
-  ) {
-    let amount: Amount | null = toNum(match[1]);
-    if (match[3]) {
-      const filter = parseFilter(match[3]);
-      amount = filter && { kind: 'count', filter };
-    }
-    if (!amount) return false;
-    script.enters.counters = { amount, kind: match[2].toLowerCase() };
-    return true;
-  }
-  if ((match = text.match(/^This spell costs \{(\d+)\} less to cast for each (.+)$/i))) {
-    const filter = parseFilter(match[2]);
-    if (!filter) return false;
-    script.statics.push({ kind: 'selfReduce', amount: +match[1], per: { kind: 'count', filter } });
-    return true;
-  }
-  if ((match = text.match(/^(.+?) spells you cast (with .+?) cost \{(\d+)\} less to cast$/i))) {
-    const filter = parseFilter(`${match[1]} ${match[2]}`);
-    if (!filter) return false;
-    script.statics.push({ kind: 'reduce', filter, amount: +match[3] });
-    return true;
-  }
-  if ((match = text.match(/^(?:(.+?) )?spells you cast cost \{(\d+)\} less to cast$/i))) {
-    const filter = match[1] ? parseFilter(match[1]) : {};
-    if (!filter) return false;
-    script.statics.push({ kind: 'reduce', filter, amount: +match[2] });
-    return true;
-  }
-  if ((match = text.match(/^You may play (an|two) additional lands? on each of your turns$/i))) {
-    script.statics.push({ kind: 'extraLand', amount: match[1] === 'two' ? 2 : 1 });
-    return true;
-  }
-  if (/^You have no maximum hand size$/i.test(text)) {
-    script.statics.push({ kind: 'noMaxHand' });
-    return true;
-  }
-  if ((match = text.match(/^As an additional cost to cast this spell, (.+)$/i))) {
-    const cost = parseCost(match[1].replace(/ or pay .*/, ''));
-    if (!cost || / or pay /.test(match[1])) return false;
-    script.additionalCost = cost;
-    return true;
-  }
-  if (/^~ can't be blocked$/i.test(text)) {
-    script.keywords.push('unblockable');
-    return true;
-  }
-  if (/^~ can't block$/i.test(text)) {
-    script.keywords.push('cantblock');
-    return true;
-  }
-  if (/^~ can block only creatures with flying$/i.test(text)) {
-    script.keywords.push('blockfly');
-    return true;
-  }
-  if (/^(?:~|This spell) can't be countered$/i.test(text)) {
-    script.keywords.push('uncounterable');
-    return true;
-  }
-  if (/^~ (?:attacks each (?:combat|turn) if able)$/i.test(text)) {
-    script.keywords.push('mustattack');
-    return true;
-  }
-  if (/^~ doesn't untap during your untap step$/i.test(text)) {
-    script.keywords.push('nountap');
-    return true;
-  }
-  if (
-    /^enchanted creature can't attack or block(?:, and its activated abilities can't be activated)?$/i.test(
-      text,
-    )
-  ) {
-    script.statics.push({
-      kind: 'anthem',
-      filter: 'attached',
-      power: n1(0),
-      toughness: n1(0),
-      keywords: ['pacified'],
-    });
-    return true;
-  }
-  if ((match = text.match(/^~'s (power and toughness are each|power is|toughness is) equal to (.+)$/i))) {
-    const amount = numExpr(match[2], context);
-    if (!amount) return false;
-    script.statics.push({
-      kind: 'setPowerToughness',
-      amount,
-      power: !/^tough/i.test(match[1]),
-      toughness: !/^power is/i.test(match[1]),
-    });
-    return true;
-  }
-  if (
-    (match = text.match(
-      /^(.+?) (?:gets?|get) ([+-])(\d+)\/([+-])(\d+)(?: for each (.+?))?(?: and (?:has|have) (.+))?$/i,
-    )) ||
-    (match = text.match(/^(.+?)()()()()() (?:has|have) (.+)$/i))
-  ) {
-    const who = match[1];
-    const kw = match[7] ? kwList(match[7]) : [];
-    if (!kw) return false;
-    let f: Filter | 'attached' | 'self' | null = /^(equipped|enchanted) (creature|permanent|land)$/i.test(who)
-      ? 'attached'
-      : who === '~'
-        ? 'self'
-        : null;
-    if (!f) {
-      if (/^(target|each|you|it|all\b)/i.test(who) && !/^(each|all) /i.test(who)) return false;
-      f = parseFilter(who.replace(/^(each|all) /i, ''));
-      if (!f || !(f.types || f.subtypes || f.token !== undefined || f.commander)) return false;
-    }
-    let amount: Amount = n1(+(match[3] || 0)),
-      t: Amount = n1(+(match[5] || 0));
-    if (match[6]) {
-      const filter = parseFilter(match[6]);
-      if (!filter) return false;
-      amount = { kind: 'count', filter, times: +match[3] };
-      t = { kind: 'count', filter, times: +match[5] };
-    }
-    script.statics.push({
-      kind: 'anthem',
-      filter: f,
-      power: amount,
-      toughness: t,
-      negative: [match[2] === '-', match[4] === '-'],
-      keywords: kw,
-    });
-    return true;
+  for (const [sentence, add] of RULES) {
+    const match = text.match(sentence);
+    if (match) return add(match, script) !== false;
   }
   return false;
 }

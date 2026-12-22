@@ -1,8 +1,7 @@
 // Small vocabulary: numbers, colors, card types, keywords and plurals.
 import type { Amount } from '../types.ts';
-import { parseFilter } from './filters.ts';
 
-export const NUMS: Record<string, number> = {
+const NUMBER_WORDS: Record<string, number> = {
   a: 1,
   an: 1,
   one: 1,
@@ -21,13 +20,22 @@ export const NUMS: Record<string, number> = {
   twenty: 20,
 };
 
-export const N =
+/** Matches any number a card can use, as a word, digits or X. */
+export const NUMBER =
   '(?:an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|twenty|\\d+|x)';
 
-export const n1 = (v: number): Amount => ({ kind: 'number', value: v });
+export const fixed = (value: number): Amount => ({ kind: 'number', value });
 
-export const toNum = (text: string): Amount =>
-  text.toLowerCase() === 'x' ? { kind: 'x' } : n1(NUMS[text.toLowerCase()] ?? parseInt(text, 10));
+/** "two" or "2" -> 2 */
+export const toCount = (word: string): number => NUMBER_WORDS[word.toLowerCase()] ?? +word;
+
+/** Like toCount, but understands X too. */
+export const readNumber = (word: string): Amount =>
+  word.toLowerCase() === 'x' ? { kind: 'x' } : fixed(toCount(word));
+
+/** Writes a pattern without doubling every backslash. Upper and lower case both match. */
+export const pattern = (strings: TemplateStringsArray, ...values: string[]) =>
+  new RegExp(String.raw(strings, ...values), 'i');
 
 export const KEYWORDS = [
   'flying',
@@ -69,57 +77,55 @@ export const TYPES = [
   'sorcery',
 ];
 
-export const COLOR: Record<string, string> = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
+export const COLORS_BY_NAME: Record<string, string> = {
+  white: 'W',
+  blue: 'U',
+  black: 'B',
+  red: 'R',
+  green: 'G',
+};
 
-export const cap = (text: string) => text[0].toUpperCase() + text.slice(1);
+export const capitalize = (text: string) => text[0].toUpperCase() + text.slice(1);
 
 const IRREGULAR: Record<string, string> = {
   Elves: 'Elf',
   Dwarves: 'Dwarf',
   Wolves: 'Wolf',
   Werewolves: 'Werewolf',
-  Plains: 'Plains',
   Allies: 'Ally',
   Faeries: 'Faerie',
-  Zombies: 'Zombie',
   Harpies: 'Harpy',
   Mercenaries: 'Mercenary',
   Oxen: 'Ox',
   Mice: 'Mouse',
   Thieves: 'Thief',
-  Pegasus: 'Pegasus',
-  Cyclops: 'Cyclops',
-  Octopus: 'Octopus',
-  Fungus: 'Fungus',
-  Homunculus: 'Homunculus',
 };
 
+/** Creature types that already end in "s" when there's only one. */
 const ENDS_IN_S =
   /^(?:Astartes|Aurochs|Custodes|Cyclops|Fungus|Homunculus|Nautilus|Octopus|Pegasus|Platypus|Thalakos|Walrus|Plains|Urzas?|Locus)$/;
 
-export const singular = (w: string) =>
-  IRREGULAR[w] ??
-  (ENDS_IN_S.test(w) ? w : w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
-
-export function kwList(text: string): string[] | null {
-  const out: string[] = [];
-  for (const p of text
-    .toLowerCase()
-    .split(/,? and |, /)
-    .map((x) => x.trim())
-    .filter(Boolean)) {
-    if (KEYWORDS.includes(p)) out.push(p);
-    else if (/^protection from (white|blue|black|red|green)$/.test(p)) out.push('pro' + COLOR[p.slice(16)]);
-    else return null;
-  }
-  return out.length ? out : null;
+export function singular(word: string): string {
+  if (IRREGULAR[word]) return IRREGULAR[word];
+  const isPlural = word.length > 3 && word.endsWith('s') && !word.endsWith('ss') && !ENDS_IN_S.test(word);
+  return isPlural ? word.slice(0, -1) : word;
 }
 
-export const plural = (text: string) => {
-  const filter = /^(other )?[a-zA-Z' -]+s\b.*(you control|opponents? controls?)?$/.test(text)
-    ? parseFilter(text)
-    : null;
-  return filter;
-};
+/** "flying, trample and haste" -> a list, or null if any word isn't a keyword the engine knows. */
+export function readKeywords(text: string): string[] | null {
+  const keywords: string[] = [];
+  const words = text
+    .toLowerCase()
+    .split(/,? and |, /)
+    .map((word) => word.trim())
+    .filter(Boolean);
+  for (const word of words) {
+    const protection = word.match(/^protection from (white|blue|black|red|green)$/);
+    if (KEYWORDS.includes(word)) keywords.push(word);
+    else if (protection) keywords.push('pro' + COLORS_BY_NAME[protection[1]]);
+    else return null;
+  }
+  return keywords.length ? keywords : null;
+}
 
-export const esc = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

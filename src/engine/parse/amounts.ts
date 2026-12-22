@@ -1,20 +1,24 @@
 // Reads amounts, such as "the number of Elves you control".
 import type { Amount, Reference, Who } from '../types.ts';
 import { parseFilter } from './filters.ts';
-import { N, toNum } from './words.ts';
+import { NUMBER, pattern, readNumber } from './words.ts';
 
-export interface Ctx {
+export interface Context {
+  /** What "it" and "that creature" mean at this point in the text. */
   it: Reference;
   who: Who;
   text: string;
   trigger: boolean;
-  /** something new was made or chosen, so "it" no longer means what we were tracking */ lost?: boolean;
+  /** Something new was made or chosen, so "it" no longer means what we were tracking. */
+  lost?: boolean;
 }
 
-export function numExpr(text: string, context: Ctx): Amount | null {
+const A_NUMBER = pattern`^${NUMBER}$`;
+
+export function readAmount(text: string, context: Context): Amount | null {
   text = text.trim();
   let match: RegExpMatchArray | null;
-  if (new RegExp(`^${N}$`, 'i').test(text)) return toNum(text);
+  if (A_NUMBER.test(text)) return readNumber(text);
   if (
     (match = text.match(
       /^(?:its|~'s|that creature's|that permanent's|the creature's|that card's|this creature's) (power|toughness|mana value)$/i,

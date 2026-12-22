@@ -1,11 +1,11 @@
 // Reads a whole card, line by line. This is the way in.
-import type { Script, Trigger, TriggerOn } from '../types.ts';
+import type { Script } from '../types.ts';
 import { manaUnits, parseCost, symbols } from './costs.ts';
 import { parseEffects } from './effects.ts';
 import { parseFilter } from './filters.ts';
 import { parseStatic } from './statics.ts';
-import { parseTrigger } from './triggers.ts';
-import { COLOR, KEYWORDS, N, NUMS, esc, n1 } from './words.ts';
+import { parseTriggers } from './triggers.ts';
+import { COLORS_BY_NAME, KEYWORDS, NUMBER, escapeRegExp, fixed, pattern, toCount } from './words.ts';
 
 export function parseScript(name: string, typeLine: string, text: string): Script {
   const script: Script = {
@@ -20,224 +20,291 @@ export function parseScript(name: string, typeLine: string, text: string): Scrip
     unread: [],
   };
   const isSpell = /Instant|Sorcery/.test(typeLine);
-  const isPw = /Planeswalker/.test(typeLine);
-  const short = name.split(/,| of the /)[0];
-  let t = text.replace(/\s*\([^()]*\)/g, '').replace(/[−–](?=\d)/g, '-');
-  t = t.replace(new RegExp(`(?<![\\w'-])${esc(name)}(?![\\w-])`, 'g'), '~');
-  if (/Legendary/.test(typeLine) && short.length > 2)
-    t = t.replace(new RegExp(`\\b${esc(short)}\\b`, 'g'), '~');
-  t = t.replace(
+  const spellText: string[] = [];
+  if (/^Battle\b/.test(typeLine)) script.unread.push('Battles can be attacked, and flip over when defeated.');
+
+  for (const raw of splitLines(useTilde(name, typeLine, text))) {
+    noteLimits(raw, script);
+    if (HAS_ITS_OWN_RULES.test(raw)) {
+      script.unread.push(raw);
+      continue;
+    }
+    const line = raw.replace(ABILITY_WORD, '');
+    const read = LINE_READERS.some((reader) => reader({ raw, line, typeLine, script }));
+    if (read) continue;
+    if (isSpell) spellText.push(line);
+    else script.unread.push(raw);
+  }
+  script.spell = spellText.flatMap((line) => parseEffects(line).effects);
+  addBasicLandMana(typeLine, script);
+  addKeywordTriggers(script);
+  return script;
+}
+
+// ---- Getting the text ready ----
+
+/** Drops reminder text, and writes "~" wherever the card talks about itself. */
+function useTilde(name: string, typeLine: string, text: string): string {
+  let result = text
+    .replace(/\s*\([^()]*\)/g, '')
+    .replace(/[−–](?=\d)/g, '-')
+    // Not inside other words: a card called "Tox" shouldn't change "Toxic".
+    .replace(new RegExp(`(?<![\\w'-])${escapeRegExp(name)}(?![\\w-])`, 'g'), '~');
+  const shortName = name.split(/,| of the /)[0];
+  if (/Legendary/.test(typeLine) && shortName.length > 2)
+    result = result.replace(new RegExp(`\\b${escapeRegExp(shortName)}\\b`, 'g'), '~');
+  return result.replace(
     /\bthis (creature|artifact|land|enchantment|equipment|aura|vehicle|token|permanent|planeswalker|class|saga)\b/gi,
     '~',
   );
-  const lines: string[] = [];
-  for (const l of t
-    .split('\n')
-    .map((x) => x.trim())
-    .filter(Boolean)) {
-    if (l.startsWith('•') && lines.length) lines[lines.length - 1] += '\n' + l;
-    else lines.push(l);
-  }
+}
 
-  if (/^Battle\b/.test(typeLine)) script.unread.push('Battles can be attacked, and flip over when defeated.');
-  const spell: string[] = [];
-  for (const raw of lines) {
-    let match: RegExpMatchArray | null;
-    const limit = raw.match(/\b(?:Cast this spell only|This ability costs)[^.]*\./i);
-    if (limit) script.unread.push(limit[0]);
-    if (/^(?:Max speed|Boast|Solved|Visit|Forecast|Companion|Kicker|Squad|Reconfigure)\b.* — /.test(raw)) {
-      script.unread.push(raw);
-      continue;
-    } // keywords with rules of their own, not just a label
-    const ever = /^(?:Exhaust|Power-up) — /.test(raw);
-    if (/^Power-up/.test(raw)) script.unread.push('Power-up costs less on the turn this enters.');
-    let line = raw.replace(/^(?!(?:Choose|Equip|Ward|Cycling)\b)[A-Z][\w'’!, -]{2,40} — (?=[A-Z{])/, '');
-    // Keyword lines
-    const items = line.replace(/\.$/, '').split(/[,;] (?![^{]*\})/);
-    const kws: string[] = [];
-    const later: (() => void)[] = [];
-    const okKw = items.every((k) => {
-      const l = k.trim().toLowerCase();
-      if (KEYWORDS.includes(l)) {
-        kws.push(l);
-        return true;
-      }
-      let found: RegExpMatchArray | null;
-      if (
-        (found = l.match(
-          /^protection from (white|blue|black|red|green)(?: and from (white|blue|black|red|green))?$/,
-        ))
-      ) {
-        later.push(() => {
-          script.protection.push(COLOR[found![1]]);
-          if (found![2]) script.protection.push(COLOR[found![2]]);
-        });
-        return true;
-      }
-      if ((found = l.match(/^toxic (\d+)$/))) {
-        later.push(() => (script.toxic = (script.toxic ?? 0) + +found![1]));
-        return true;
-      }
-      if ((found = l.match(/^ward \{(\d+)\}$/))) {
-        later.push(() => (script.ward = +found![1]));
-        return true;
-      }
-      return false;
-    });
-    if (okKw) {
-      script.keywords.push(...kws);
-      later.forEach((f) => f());
-      continue;
-    }
-    if ((match = line.match(/^Enchant (.+)$/i)) && /Aura/.test(typeLine)) {
-      const filter = match[1] === 'player' ? null : parseFilter(match[1]);
-      if (filter) script.enchant = { filter, min: 1, max: 1 };
-      else script.unread.push(raw);
-      continue;
-    }
-    if ((match = line.match(/^Equip (\{.+\})$/i) ?? line.match(/^Equip—(.+)$/i))) {
-      const cost = parseCost(match[1].replace(/\.$/, ''));
-      if (cost) {
-        script.activated.push({
-          text: raw,
-          label: 'Equip',
-          cost,
-          sorcerySpeed: true,
-          effects: [
-            {
-              op: 'attach',
-              to: {
-                sel: 'target',
-                spec: { filter: { types: ['Creature'], controller: 'you' }, min: 1, max: 1 },
-              },
-            },
-          ],
-        });
-        continue;
-      }
-    }
-    if ((match = line.match(/^Cycling (\{.+\})$/i))) {
-      script.activated.push({
-        text: raw,
-        label: 'Cycle',
-        zone: 'hand',
-        cost: { mana: symbols(match[1]), discard: -1 },
-        effects: [{ op: 'draw', amount: n1(1), who: 'you' }],
-      });
-      continue;
-    }
-    if ((match = line.match(/^Crew (\d+)$/i))) {
-      script.activated.push({
-        text: raw,
-        label: `Crew ${match[1]}`,
-        cost: { mana: [] },
-        effects: [{ op: 'crew', amount: +match[1] }],
-      });
-      continue;
-    }
-    if ((match = line.match(/^Flashback |^Kicker |^Overload |^Buyback /i))) {
-      script.unread.push(raw);
-      continue;
-    }
-    // Triggers
-    if (/^(When|Whenever|At the beginning)/.test(line)) {
-      const trigger = parseTrigger(line);
-      if (trigger) {
-        script.triggers.push(trigger);
-        for (const e of (trigger as Trigger & { extra?: TriggerOn[] }).extra ?? [])
-          script.triggers.push({ ...trigger, on: e });
-      } else script.unread.push(raw);
-      continue;
-    }
-    if (/^You may exert ~ as it attacks/i.test(line)) {
-      const r = parseEffects(line, true);
-      script.triggers.push({ on: 'attacks', subject: 'self', text: raw, ...r });
-      continue;
-    }
-    // Loyalty
-    if (isPw && (match = line.match(/^([+-]?\d+|-X): (.+)$/s))) {
-      if (match[1] === '-X') {
-        script.unread.push(raw);
-        continue;
-      }
-      script.activated.push({
-        text: raw,
-        label: match[1],
-        cost: { mana: [], loyalty: +match[1] },
-        sorcerySpeed: true,
-        oncePerTurn: true,
-        effects: parseEffects(match[2]).effects,
-      });
-      continue;
-    }
-    // Activated: "cost: effect"
-    if (!isSpell && (match = line.match(/^([^:"“]+): (.+)$/s))) {
-      const cost = parseCost(match[1]);
-      let body = match[2];
-      if (!cost) {
-        script.unread.push(raw);
-        continue;
-      }
-      const found = body.match(/^Add ([^.]+)\.?(.*)$/s);
-      const units = found && manaUnits(found[1]);
-      if (units) {
-        const pain = found![2].match(/~ deals (\d) damage to you/i);
-        script.mana.push({ units, cost, pain: pain ? +pain[1] : cost.life });
-        let rest = found![2].replace(/~ deals \d damage to you\.?/i, '').trim();
-        const ability = script.mana.at(-1)!;
-        const inner = rest.match(
-          new RegExp(`^Activate only if you control (?:(${N}) or more|an?) (.+?)\\.?$`, 'i'),
-        );
-        const filter = inner && parseFilter(inner[2].replace(/ or an? /g, ' or '));
-        if (filter) {
-          filter.controller = 'you';
-          ability.requires = { filter, min: inner![1] ? (NUMS[inner![1].toLowerCase()] ?? +inner![1]) : 1 };
-          rest = '';
-        }
-        if (/^Activate/i.test(rest)) {
-          script.mana.pop();
-          script.unread.push(raw);
-        } else if (rest) script.unread.push(rest);
-        continue;
-      }
-      const sorcery = /Activate only as a sorcery/i.test(body),
-        once = /Activate only once each turn/i.test(body);
-      body = body.replace(
-        /\s*Activate only (as a sorcery|once each turn|as a sorcery and only once each turn)\.?/gi,
-        '',
-      );
-      if (/Activate (this ability )?only/i.test(body)) {
-        script.unread.push(raw);
-        continue;
-      }
-      script.activated.push({
-        text: raw,
-        cost,
-        sorcerySpeed: sorcery,
-        oncePerTurn: once,
-        ...(ever && { onceEver: ever }),
-        effects: parseEffects(body).effects,
-      });
-      continue;
-    }
-    if (parseStatic(line, script)) continue;
-    if (isSpell) {
-      spell.push(line);
-      continue;
-    }
-    script.unread.push(raw);
+/** One ability per line. Bullet points stay with the "Choose one" above them. */
+function splitLines(text: string): string[] {
+  const lines: string[] = [];
+  for (const line of text.split('\n').map((piece) => piece.trim())) {
+    if (!line) continue;
+    if (line.startsWith('•') && lines.length) lines[lines.length - 1] += '\n' + line;
+    else lines.push(line);
   }
-  if (spell.length) script.spell = spell.flatMap((l) => parseEffects(l).effects);
-  if (!script.mana.length)
-    for (const [b, c] of [
-      ['Plains', 'W'],
-      ['Island', 'U'],
-      ['Swamp', 'B'],
-      ['Mountain', 'R'],
-      ['Forest', 'G'],
-    ])
-      if (/Land/.test(typeLine) && new RegExp(`—.*\\b${b}\\b`).test(typeLine))
-        script.mana.push({ units: [[c]], cost: { mana: [], tap: true } });
+  return lines;
+}
+
+/** Keywords that look like a label but change how the ability works, so they're done by hand. */
+const HAS_ITS_OWN_RULES =
+  /^(?:Max speed|Boast|Solved|Visit|Forecast|Companion|Kicker|Squad|Reconfigure)\b.* — /;
+
+/** Labels with no rules meaning, such as "Landfall — ". */
+const ABILITY_WORD = /^(?!(?:Choose|Equip|Ward|Cycling)\b)[A-Z][\w'’!, -]{2,40} — (?=[A-Z{])/;
+
+/** Restrictions the engine doesn't enforce. The player gets told about them. */
+function noteLimits(raw: string, script: Script) {
+  const limit = raw.match(/\b(?:Cast this spell only|This ability costs)[^.]*\./i);
+  if (limit) script.unread.push(limit[0]);
+  if (raw.startsWith('Power-up')) script.unread.push('Power-up costs less on the turn this enters.');
+}
+
+// ---- One reader per kind of line ----
+
+interface Line {
+  /** The line as printed, apart from "~" for the card's name. */
+  raw: string;
+  /** The same line without its ability word. */
+  line: string;
+  typeLine: string;
+  script: Script;
+}
+/** Returns true once the line is dealt with, even if that means adding it to `unread`. */
+type LineReader = (line: Line) => boolean;
+
+/** "Flying, first strike, ward {2}" */
+const readKeywordLine: LineReader = ({ line, script }) => {
+  const additions: (() => void)[] = [];
+  const allKnown = line
+    .replace(/\.$/, '')
+    .split(/[,;] (?![^{]*\})/)
+    .every((item) => {
+      const word = item.trim().toLowerCase();
+      const protection = word.match(
+        /^protection from (white|blue|black|red|green)(?: and from (white|blue|black|red|green))?$/,
+      );
+      const toxic = word.match(/^toxic (\d+)$/);
+      const ward = word.match(/^ward \{(\d+)\}$/);
+      if (KEYWORDS.includes(word)) additions.push(() => script.keywords.push(word));
+      else if (protection)
+        additions.push(() => {
+          const colors = protection.slice(1).filter(Boolean);
+          script.protection.push(...colors.map((color) => COLORS_BY_NAME[color]));
+        });
+      else if (toxic) additions.push(() => (script.toxic = (script.toxic ?? 0) + +toxic[1]));
+      else if (ward) additions.push(() => (script.ward = +ward[1]));
+      else return false;
+      return true;
+    });
+  if (allKnown) for (const add of additions) add();
+  return allKnown;
+};
+
+const readEnchant: LineReader = ({ raw, line, typeLine, script }) => {
+  const what = line.match(/^Enchant (.+)$/i)?.[1];
+  if (!what || !typeLine.includes('Aura')) return false;
+  const filter = what === 'player' ? null : parseFilter(what);
+  if (filter) script.enchant = { filter, min: 1, max: 1 };
+  else script.unread.push(raw);
+  return true;
+};
+
+const readEquip: LineReader = ({ raw, line, script }) => {
+  const price = line.match(/^Equip (\{.+\})$/i) ?? line.match(/^Equip—(.+)$/i);
+  const cost = price && parseCost(price[1].replace(/\.$/, ''));
+  if (!cost) return false;
+  const yourCreature = { filter: { types: ['Creature'], controller: 'you' as const }, min: 1, max: 1 };
+  script.activated.push({
+    text: raw,
+    label: 'Equip',
+    cost,
+    sorcerySpeed: true,
+    effects: [{ op: 'attach', to: { sel: 'target', spec: yourCreature } }],
+  });
+  return true;
+};
+
+const readCycling: LineReader = ({ raw, line, script }) => {
+  const price = line.match(/^Cycling (\{.+\})$/i)?.[1];
+  if (!price) return false;
+  script.activated.push({
+    text: raw,
+    label: 'Cycle',
+    zone: 'hand',
+    cost: { mana: symbols(price), discard: -1 },
+    effects: [{ op: 'draw', amount: fixed(1), who: 'you' }],
+  });
+  return true;
+};
+
+const readCrew: LineReader = ({ raw, line, script }) => {
+  const power = line.match(/^Crew (\d+)$/i)?.[1];
+  if (!power) return false;
+  script.activated.push({
+    text: raw,
+    label: `Crew ${power}`,
+    cost: { mana: [] },
+    effects: [{ op: 'crew', amount: +power }],
+  });
+  return true;
+};
+
+/** Other ways to cast a card are done by hand. */
+const readAlternativeCost: LineReader = ({ raw, line, script }) => {
+  if (!/^(?:Flashback|Kicker|Overload|Buyback) /i.test(line)) return false;
+  script.unread.push(raw);
+  return true;
+};
+
+const readTrigger: LineReader = ({ raw, line, script }) => {
+  if (!/^(When|Whenever|At the beginning)/.test(line)) return false;
+  const triggers = parseTriggers(line);
+  if (triggers) script.triggers.push(...triggers);
+  else script.unread.push(raw);
+  return true;
+};
+
+const readExert: LineReader = ({ raw, line, script }) => {
+  if (!/^You may exert ~ as it attacks/i.test(line)) return false;
+  script.triggers.push({ on: 'attacks', subject: 'self', text: raw, ...parseEffects(line, true) });
+  return true;
+};
+
+const readLoyalty: LineReader = ({ raw, line, typeLine, script }) => {
+  const match = typeLine.includes('Planeswalker') && line.match(/^([+-]?\d+|-X): (.+)$/s);
+  if (!match) return false;
+  const [, change, text] = match;
+  if (change === '-X') script.unread.push(raw);
+  else
+    script.activated.push({
+      text: raw,
+      label: change,
+      cost: { mana: [], loyalty: +change },
+      sorcerySpeed: true,
+      oncePerTurn: true,
+      effects: parseEffects(text).effects,
+    });
+  return true;
+};
+
+const ONLY_IF_YOU_CONTROL = pattern`^Activate only if you control (?:(${NUMBER}) or more|an?) (.+?)\.?$`;
+
+/** "{T}: Add {G}." and whatever follows it. Returns false if it isn't a mana ability. */
+const readManaAbility: LineReader = ({ raw, line, script }) => {
+  const [, costText, body] = line.match(COST_AND_EFFECT) ?? [];
+  const cost = costText && parseCost(costText);
+  const [, mana, after] = body?.match(/^Add ([^.]+)\.?(.*)$/s) ?? [];
+  const units = mana && manaUnits(mana);
+  if (!cost || !units) return false;
+
+  const pain = after.match(/~ deals (\d) damage to you/i)?.[1];
+  const rest = after.replace(/~ deals \d damage to you\.?/i, '').trim();
+  const condition = rest.match(ONLY_IF_YOU_CONTROL);
+  const filter = condition && parseFilter(condition[2].replace(/ or an? /g, ' or '));
+  if (condition && filter) {
+    filter.controller = 'you';
+    const min = condition[1] ? toCount(condition[1]) : 1;
+    script.mana.push({ units, cost, pain: pain ? +pain : cost.life, requires: { filter, min } });
+    return true;
+  }
+  // Better to leave the ability out than to give mana when the card wouldn't.
+  if (/^Activate/i.test(rest)) {
+    script.unread.push(raw);
+    return true;
+  }
+  script.mana.push({ units, cost, pain: pain ? +pain : cost.life });
+  if (rest) script.unread.push(rest);
+  return true;
+};
+
+const COST_AND_EFFECT = /^([^:"“]+): (.+)$/s;
+
+/** "Cost: effect" */
+const readActivated: LineReader = ({ raw, line, script }) => {
+  const [, costText, text] = line.match(COST_AND_EFFECT) ?? [];
+  if (!costText) return false;
+  const cost = parseCost(costText);
+  const body = text.replace(
+    /\s*Activate only (as a sorcery|once each turn|as a sorcery and only once each turn)\.?/gi,
+    '',
+  );
+  if (!cost || /Activate (this ability )?only/i.test(body)) {
+    script.unread.push(raw);
+    return true;
+  }
+  script.activated.push({
+    text: raw,
+    cost,
+    sorcerySpeed: /Activate only as a sorcery/i.test(text),
+    oncePerTurn: /Activate only once each turn/i.test(text),
+    ...(/^(?:Exhaust|Power-up) — /.test(raw) && { onceEver: true }),
+    effects: parseEffects(body).effects,
+  });
+  return true;
+};
+
+const notOnSpells =
+  (reader: LineReader): LineReader =>
+  (line) =>
+    !/Instant|Sorcery/.test(line.typeLine) && reader(line);
+
+/** Tried in order until one of them recognizes the line. */
+const LINE_READERS: LineReader[] = [
+  readKeywordLine,
+  readEnchant,
+  readEquip,
+  readCycling,
+  readCrew,
+  readAlternativeCost,
+  readTrigger,
+  readExert,
+  readLoyalty,
+  notOnSpells(readManaAbility),
+  notOnSpells(readActivated),
+  ({ line, script }) => parseStatic(line, script),
+];
+
+// ---- Things a card can do without saying so ----
+
+const BASIC_LAND_COLORS = { Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G' };
+
+/** 305.6: a land with a basic land type can tap for that color, even if the card doesn't say it. */
+function addBasicLandMana(typeLine: string, script: Script) {
+  if (script.mana.length || !typeLine.includes('Land')) return;
+  const [, subtypes = ''] = typeLine.split('—');
+  for (const [type, color] of Object.entries(BASIC_LAND_COLORS))
+    if (new RegExp(`\\b${type}\\b`).test(subtypes))
+      script.mana.push({ units: [[color]], cost: { mana: [], tap: true } });
+}
+
+/** Dethrone and prowess are triggered abilities in disguise. */
+function addKeywordTriggers(script: Script) {
+  const itself = { sel: 'ref', ref: 'self' } as const;
   if (script.keywords.includes('dethrone'))
     script.triggers.push({
       on: 'attacks',
@@ -245,7 +312,7 @@ export function parseScript(name: string, typeLine: string, text: string): Scrip
       text: 'Dethrone: attacking the player with the most life puts a +1/+1 counter on it.',
       condition: { mostLife: true },
       ready: true,
-      effects: [{ op: 'counters', amount: n1(1), kind: '+1/+1', to: { sel: 'ref', ref: 'self' } }],
+      effects: [{ op: 'counters', amount: fixed(1), kind: '+1/+1', to: itself }],
     });
   if (script.keywords.includes('prowess'))
     script.triggers.push({
@@ -254,9 +321,6 @@ export function parseScript(name: string, typeLine: string, text: string): Scrip
       subject: { notTypes: ['Creature'] },
       text: 'Prowess: gets +1/+1 this turn.',
       ready: true,
-      effects: [
-        { op: 'pump', power: n1(1), toughness: n1(1), keywords: [], to: { sel: 'ref', ref: 'self' } },
-      ],
+      effects: [{ op: 'pump', power: fixed(1), toughness: fixed(1), keywords: [], to: itself }],
     });
-  return script;
 }

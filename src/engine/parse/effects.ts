@@ -1,156 +1,158 @@
 // Reads whole sentences and paragraphs, and decides which parts have to be done by hand.
 import type { Effect, Reference } from '../types.ts';
-import type { Ctx } from './amounts.ts';
+import type { Context } from './amounts.ts';
 import { clauseOf } from './clauses.ts';
-import { cap } from './words.ts';
+import { capitalize } from './words.ts';
 
-/** A pronoun that can't be tied to one card for certain makes the clause unknown. Asking is better than guessing. */
-export function clause(text: string, context: Ctx): Effect[] | null {
-  const own =
-    /^(?:you )?(?:search|create|creates|target|return target|exile target)\b|\btarget\b.*\b(?:it|its|that)\b/i.test(
-      text.trim(),
-    );
-  if (
-    !own &&
-    (context.lost
-      ? /\b(?:it|its|them|they|those|that (?:creature|permanent|artifact|token|card|land)(?:'s)?)\b/i.test(
-          text,
-        )
-      : context.it === 'self' && /\bthat (?:creature|permanent|artifact|land)\b/i.test(text))
-  )
-    return null;
+const PRONOUN = /\b(?:it|its|them|they|those|that (?:creature|permanent|artifact|token|card|land)(?:'s)?)\b/i;
+const THAT_CARD = /\bthat (?:creature|permanent|artifact|land)\b/i;
+/** These clauses explain their own pronouns: "search for a card and put it into your hand". */
+const EXPLAINS_ITSELF =
+  /^(?:you )?(?:search|create|creates|target|return target|exile target)\b|\btarget\b.*\b(?:it|its|that)\b/i;
+
+/** Is there an "it" or "that creature" here that could mean the wrong card? */
+function isUnclear(text: string, context: Context): boolean {
+  if (EXPLAINS_ITSELF.test(text.trim())) return false;
+  return context.lost ? PRONOUN.test(text) : context.it === 'self' && THAT_CARD.test(text);
+}
+
+/** A pronoun that can't be tied to one card for certain makes the clause unknown. Asking beats guessing. */
+export function clause(text: string, context: Context): Effect[] | null {
+  if (isUnclear(text, context)) return null;
   const effects = clauseOf(text, context);
-  if (effects)
-    for (const effect of effects) {
-      if (effect.op === 'token' || effect.op === 'sacrifice' || effect.op === 'search') context.lost = true;
-      else if ('to' in effect && effect.to?.sel === 'target') context.lost = false;
-    }
+  for (const effect of effects ?? []) {
+    if (effect.op === 'token' || effect.op === 'sacrifice' || effect.op === 'search') context.lost = true;
+    else if ('to' in effect && effect.to?.sel === 'target') context.lost = false;
+  }
   return effects;
 }
 
-function parts(text: string, context: Ctx): Effect[] | null {
-  const save = { lost: false, ...context };
-  const whole = clause(text, context);
-  if (whole) return whole;
-  Object.assign(context, save);
-  for (const sep of [/,? then /gi, /,? and /gi, /, /g]) {
-    for (const m of text.matchAll(sep)) {
-      const a = clause(text.slice(0, m.index), context);
-      if (!a) {
-        Object.assign(context, save);
-        continue;
-      }
-      const b = parts(text.slice(m.index! + m[0].length), context);
-      if (b) return [...a, ...b];
-      Object.assign(context, save);
+/** Reads a sentence, splitting it at "then", "and" or a comma if it holds more than one clause. */
+function readSentence(text: string, context: Context): Effect[] | null {
+  const before = { lost: false, ...context };
+  const single = clause(text, context);
+  if (single) return single;
+  Object.assign(context, before);
+  for (const joint of [/,? then /gi, /,? and /gi, /, /g]) {
+    for (const match of text.matchAll(joint)) {
+      const first = clause(text.slice(0, match.index), context);
+      const rest = first && readSentence(text.slice(match.index + match[0].length), context);
+      if (rest) return [...first, ...rest];
+      Object.assign(context, before);
     }
   }
   return null;
 }
 
-/** A run of sentences. Unknown sentences become manual steps; if later text depends on them, the whole thing does. */
-export function parseEffects(
-  text: string,
-  trigger = false,
-  item: Reference = 'self',
-): { effects: Effect[]; ready: boolean } {
-  const bullets = text.split('\n• ');
-  if (bullets.length > 1 && !/\bat random\b/i.test(bullets[0])) {
-    const match = bullets[0].match(
-      /^(.*?)choose (one or both|one or more|up to one|up to two|one|two|three)\b[^—]*—?\s*$/is,
-    );
-    if (match) {
-      const head = match[1].trim() ? parseEffects(match[1], trigger, item) : { effects: [], ready: true };
-      const modes = bullets.slice(1).map((b) => {
-        const t = b.replace(/^[^—]{1,40} — /, '').trim();
-        return { text: b.trim(), effects: parseEffects(t, trigger, item).effects };
-      });
-      const w = match[2].toLowerCase();
-      const choose =
-        w === 'one' || w === 'up to one'
-          ? 1
-          : w === 'two' || w === 'up to two'
-            ? 2
-            : w === 'three'
-              ? 3
-              : w === 'one or both'
-                ? 2
-                : modes.length;
-      return {
-        effects: [...head.effects, { op: 'modal', choose, upTo: /or|up/.test(w), modes }],
-        ready: head.ready,
-      };
-    }
-  }
-  const context: Ctx = { it: item, who: 'you', text, trigger };
-  const out: Effect[] = [];
-  let ready = true;
-  let failed = false;
-  const sentences = text
-    .replace(/\n/g, ' ')
-    .split(/(?<=\.)\s+(?=[A-Z~{])/)
-    .map((x) => x.trim())
-    .filter(Boolean);
-  for (const text of sentences) {
-    let match: RegExpMatchArray | null;
-    context.who = 'you';
-    if (
-      (match =
-        text.match(/^You may exert ~ as it attacks$/i) ?? text.match(/^You may exert ~ as it attacks\.$/i))
-    ) {
-      out.push({
-        op: 'may',
-        effects: [{ op: 'exert', to: { sel: 'ref', ref: 'self' } }],
-        text: 'Exert it? It hits harder now but stays tapped on your next untap step.',
-      });
-      continue;
-    }
-    if ((match = text.match(/^(?:If|When) you do, (.+)$/i)) && out.at(-1)?.op === 'may') {
-      const sub = parts(cleanup(match[1]), context);
-      const last = out.at(-1) as Extract<Effect, { op: 'may' }>;
-      if (sub) {
-        last.effects = [...last.effects, ...sub];
-        continue;
-      }
-      last.effects = [...last.effects, { op: 'manual', text: match[1] }];
-      ready = false;
-      continue;
-    }
-    if (
-      (match = text.match(/^you may (.+)$/i)) ||
-      (match = text.match(/^(?:its controller|that player) may (search .+)$/i) as null)
-    ) {
-      const own = /^you/i.test(text);
-      const sub = parts(own ? cleanup(match![1]) : cleanup(text.replace(' may ', ' ')), context);
-      if (sub) {
-        if (own) out.push({ op: 'may', effects: sub, text: cap(match![1]) });
-        else out.push(...sub);
-        continue;
-      }
-    } else {
-      const effects = parts(cleanup(text), context);
-      if (effects) {
-        out.push(...effects);
-        continue;
-      }
-    }
-    if (/^(Activate|This ability costs|Spend this mana|Cast this spell only)/i.test(text)) continue;
-    out.push({ op: 'manual', text });
-    ready = false;
-    if (
-      failed ||
-      /\b(if|instead|unless|would|this way|those|repeat|copy|until)\b/i.test(text) ||
-      (sentences.length > 1 &&
-        /\b(that|it|them|they)\b/i.test(sentences.slice(sentences.indexOf(text) + 1).join(' ')))
-    )
-      failed = true;
-  }
-  if (failed) return { effects: [{ op: 'manual', text }], ready: false };
-  return { effects: out, ready };
-}
-
-const cleanup = (text: string) =>
+const tidy = (text: string) =>
   text
     .replace(/\.$/, '')
     .replace(/, then shuffle$/i, '')
     .replace(/^then /i, '');
+
+export interface ParsedEffects {
+  effects: Effect[];
+  /** False if any part has to be done by hand. */
+  ready: boolean;
+}
+
+/**
+ * Reads a run of sentences. A sentence that isn't understood becomes a step the player does by hand.
+ * If later sentences depend on it, the whole text does.
+ */
+export function parseEffects(text: string, trigger = false, it: Reference = 'self'): ParsedEffects {
+  const modal = readModes(text, trigger, it);
+  if (modal) return modal;
+
+  const context: Context = { it, who: 'you', text, trigger };
+  const effects: Effect[] = [];
+  let ready = true;
+  const sentences = text
+    .replace(/\n/g, ' ')
+    .split(/(?<=\.)\s+(?=[A-Z~{])/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+  for (const [i, sentence] of sentences.entries()) {
+    context.who = 'you';
+    const ifYouDo = sentence.match(/^(?:If|When) you do, (.+)$/i)?.[1];
+    const choice = effects.at(-1);
+    if (ifYouDo && choice?.op === 'may') {
+      const followUp = readSentence(tidy(ifYouDo), context);
+      choice.effects = [...choice.effects, ...(followUp ?? [{ op: 'manual' as const, text: ifYouDo }])];
+      if (!followUp) ready = false;
+      continue;
+    }
+    const read = readOptional(sentence, context);
+    if (read) {
+      effects.push(...read);
+      continue;
+    }
+    if (IS_A_LIMIT.test(sentence)) continue;
+    if (othersDependOn(sentence, sentences.slice(i + 1)))
+      return { effects: [{ op: 'manual', text }], ready: false };
+    effects.push({ op: 'manual', text: sentence });
+    ready = false;
+  }
+  return { effects, ready };
+}
+
+/** These say when something can be used. script.ts deals with them. */
+const IS_A_LIMIT = /^(Activate|This ability costs|Spend this mana|Cast this spell only)/i;
+
+/** Is this unread sentence tied up with the ones around it? */
+const othersDependOn = (sentence: string, later: string[]) =>
+  /\b(if|instead|unless|would|this way|those|repeat|copy|until)\b/i.test(sentence) ||
+  /\b(that|it|them|they)\b/i.test(later.join(' '));
+
+/** Reads one sentence, including "You may…". */
+function readOptional(sentence: string, context: Context): Effect[] | null {
+  if (/^You may exert ~ as it attacks\.?$/i.test(sentence))
+    return [
+      {
+        op: 'may',
+        effects: [{ op: 'exert', to: { sel: 'ref', ref: 'self' } }],
+        text: 'Exert it? It hits harder now but stays tapped on your next untap step.',
+      },
+    ];
+  const youMay = sentence.match(/^you may (.+)$/i)?.[1];
+  if (youMay) {
+    const effects = readSentence(tidy(youMay), context);
+    return effects && [{ op: 'may', effects, text: capitalize(youMay) }];
+  }
+  // "Its controller may search": the search itself lets them find nothing, so it needs no extra question.
+  const theyMay = /^(?:its controller|that player) may search /i.test(sentence);
+  return readSentence(tidy(theyMay ? sentence.replace(' may ', ' ') : sentence), context);
+}
+
+const HOW_MANY: Record<string, number> = {
+  one: 1,
+  'up to one': 1,
+  two: 2,
+  'up to two': 2,
+  'one or both': 2,
+  three: 3,
+};
+
+/** "Choose one —" and the bullet points under it. */
+function readModes(text: string, trigger: boolean, it: Reference): ParsedEffects | null {
+  const [heading, ...bullets] = text.split('\n• ');
+  if (!bullets.length || /\bat random\b/i.test(heading)) return null;
+  const match = heading.match(
+    /^(.*?)choose (one or both|one or more|up to one|up to two|one|two|three)\b[^—]*—?\s*$/is,
+  );
+  if (!match) return null;
+  const [, before, howMany] = match;
+  const first = before.trim() ? parseEffects(before, trigger, it) : { effects: [], ready: true };
+  const modes = bullets.map((bullet) => {
+    const withoutLabel = bullet.replace(/^[^—]{1,40} — /, '').trim();
+    return { text: bullet.trim(), effects: parseEffects(withoutLabel, trigger, it).effects };
+  });
+  const count = howMany.toLowerCase();
+  return {
+    effects: [
+      ...first.effects,
+      { op: 'modal', choose: HOW_MANY[count] ?? modes.length, upTo: /or|up/.test(count), modes },
+    ],
+    ready: first.ready,
+  };
+}

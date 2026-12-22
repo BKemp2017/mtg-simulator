@@ -298,6 +298,18 @@ describe('spells and permanents', () => {
     answer(state, { yes: false });
     expect([b.tapped, state.players[0].life]).toEqual([true, 38]);
   });
+  it('lands that ask for 3 life charge 3, not 2', () => {
+    const g = game();
+    const land = hand(
+      g,
+      card('Undercrypt', 'Land', {
+        text: "As Undercrypt enters, you may pay 3 life. If you don't, it enters tapped.\n{T}: Add {B}.",
+      }),
+    );
+    playLand(g, 0, land.id);
+    answer(g, { yes: true });
+    expect([land.tapped, g.players[0].life]).toEqual([false, 37]);
+  });
   it('111 and 701.21: sacrificing a Treasure for mana is a sacrifice', () => {
     const state = game();
     put(
