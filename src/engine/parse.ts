@@ -14,7 +14,7 @@ export const toNum = (s: string): Num => (s.toLowerCase() === 'x' ? { k: 'x' } :
 
 export const KEYWORDS = [
   'flying', 'first strike', 'double strike', 'deathtouch', 'lifelink', 'vigilance', 'haste', 'trample', 'reach', 'menace', 'defender',
-  'hexproof', 'shroud', 'indestructible', 'flash', 'fear', 'intimidate', 'prowess', 'dethrone',
+  'hexproof', 'shroud', 'indestructible', 'flash', 'fear', 'intimidate', 'prowess', 'dethrone', 'infect', 'wither',
   'plainswalk', 'islandwalk', 'swampwalk', 'mountainwalk', 'forestwalk',
 ];
 const TYPES = ['creature', 'artifact', 'enchantment', 'land', 'planeswalker', 'battle', 'instant', 'sorcery'];
@@ -22,7 +22,8 @@ const COLOR: Record<string, string> = { white: 'W', blue: 'U', black: 'B', red: 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 const IRREGULAR: Record<string, string> = { Elves: 'Elf', Dwarves: 'Dwarf', Wolves: 'Wolf', Werewolves: 'Werewolf', Plains: 'Plains', Allies: 'Ally', Faeries: 'Faerie', Zombies: 'Zombie', Harpies: 'Harpy', Mercenaries: 'Mercenary', Oxen: 'Ox', Mice: 'Mouse', Thieves: 'Thief', Pegasus: 'Pegasus', Cyclops: 'Cyclops', Octopus: 'Octopus', Fungus: 'Fungus', Homunculus: 'Homunculus' };
-const singular = (w: string) => IRREGULAR[w] ?? (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
+const ENDS_IN_S = /^(?:Astartes|Aurochs|Custodes|Cyclops|Fungus|Homunculus|Nautilus|Octopus|Pegasus|Platypus|Thalakos|Walrus|Plains|Urzas?|Locus)$/;
+const singular = (w: string) => IRREGULAR[w] ?? (ENDS_IN_S.test(w) ? w : w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
 
 /** "nonblack creature with power 3 or less you control" -> Filter, or null if any word is unknown. */
 export function parseFilter(src: string): Filter | null {
@@ -80,7 +81,7 @@ export function parseFilter(src: string): Filter | null {
   return f;
 }
 
-interface Ctx { it: Ref; who: Who; text: string; trigger: boolean }
+interface Ctx { it: Ref; who: Who; text: string; trigger: boolean; /** something new was made or chosen, so "it" no longer means what we were tracking */ lost?: boolean }
 
 function kwList(s: string): string[] | null {
   const out: string[] = [];
@@ -146,7 +147,7 @@ const whoOf = (s: string): Who => {
 
 const NOOP = /^(it can't be regenerated|they can't be regenerated|shuffle|then shuffle|that player shuffles|shuffle your library|activate only as a sorcery|this ability triggers only once each turn_)$/i;
 
-function clause(src: string, c: Ctx): Effect[] | null {
+function clauseOf(src: string, c: Ctx): Effect[] | null {
   let s = src.trim().replace(/\.$/, '').replace(/^then /i, ''); let m: RegExpMatchArray | null;
   if (!s) return [];
   if (NOOP.test(s)) return [];
@@ -157,7 +158,9 @@ function clause(src: string, c: Ctx): Effect[] | null {
   if (subj) { who = whoOf(subj[1]); body = s.slice(subj[0].length); c.who = who; }
   const opt = subj && /may $/i.test(subj[0]);
   const wrap = (e: Effect): Effect[] => (opt && who === 'you' ? [{ op: 'may', effects: [e], text: s }] : [e]);
-  const v = body.replace(/^(draw|discard|lose|gain|mill|sacrifice|create|put|search|scrie|surveil|exile|return)s\b/i, '$1');
+  const v = body.replace(/^(draw|discard|lose|gain|mill|sacrifice|create|put|search|scrie|surveil|exile|return|get)s\b/i, '$1');
+  if ((m = v.match(/^get ((?:\{E\})+)$/))) return wrap({ op: 'pcounter', kind: 'energy', n: n1(m[1].length / 3), who });
+  if ((m = v.match(new RegExp(`^get (${N}) (poison|experience|rad|energy) counters?$`, 'i')))) return wrap({ op: 'pcounter', kind: m[2].toLowerCase(), n: toNum(m[1]), who });
 
   if ((m = v.match(new RegExp(`^draw (${N}) (?:additional )?cards?$`, 'i')))) return wrap({ op: 'draw', n: toNum(m[1]), who });
   if ((m = v.match(/^draw a card for each (.+)$/i))) {
@@ -280,8 +283,14 @@ function clause(src: string, c: Ctx): Effect[] | null {
 }
 const wrapAll = (f: Filter | null): Sel | null => (f && (f.types || f.subs || f.token !== undefined) ? { sel: 'all', f } : null);
 
+/** A pronoun that can't be tied to one card for certain makes the clause unknown. Asking is better than guessing. */
+function clause(s: string, c: Ctx): Effect[] | null {
+  const own = /^(?:you )?(?:search|create|creates|target|return target|exile target)\b|\btarget\b.*\b(?:it|its|that)\b/i.test(s.trim());
+  if (!own && (c.lost ? /\b(?:it|its|them|they|those|that (?:creature|permanent|artifact|token|card|land)(?:'s)?)\b/i.test(s) : c.it === 'self' && /\bthat (?:creature|permanent|artifact|land)\b/i.test(s))) return null;
+  const r = clauseOf(s, c); if (r) for (const e of r) { if (e.op === 'token' || e.op === 'sacrifice' || e.op === 'search') c.lost = true; else if ('to' in e && e.to?.sel === 'target') c.lost = false; } return r;
+}
 function parts(s: string, c: Ctx): Effect[] | null {
-  const save = { ...c }; const whole = clause(s, c); if (whole) return whole; Object.assign(c, save);
+  const save = { lost: false, ...c }; const whole = clause(s, c); if (whole) return whole; Object.assign(c, save);
   for (const sep of [/,? then /gi, /,? and /gi, /, /g]) {
     for (const m of s.matchAll(sep)) {
       const a = clause(s.slice(0, m.index), c); if (!a) { Object.assign(c, save); continue; }
@@ -295,7 +304,7 @@ function parts(s: string, c: Ctx): Effect[] | null {
 /** A run of sentences. Unknown sentences become manual steps; if later text depends on them, the whole thing does. */
 export function parseEffects(text: string, trigger = false, it: Ref = 'self'): { effects: Effect[]; ready: boolean } {
   const bullets = text.split('\n• ');
-  if (bullets.length > 1) {
+  if (bullets.length > 1 && !/\bat random\b/i.test(bullets[0])) {
     const m = bullets[0].match(/^(.*?)choose (one or both|one or more|up to one|up to two|one|two|three)\b[^—]*—?\s*$/is);
     if (m) {
       const head = m[1].trim() ? parseEffects(m[1], trigger, it) : { effects: [], ready: true };
@@ -356,7 +365,7 @@ function parseCost(s: string): Cost | null {
     let m: RegExpMatchArray | null;
     if (/^(\{[^}]+\})+$/.test(p)) { for (const x of symbols(p)) { if (x === 'T') c.tap = true; else if (x === 'Q') return null; else c.mana.push(x); } }
     else if (/^sacrifice ~$/i.test(p) || /^sacrifice this \w+$/i.test(p)) c.sacSelf = true;
-    else if ((m = p.match(new RegExp(`^sacrifice (${N}|another) (.+)$`, 'i')))) { const f = parseFilter(m[2]); if (!f) return null; if (/another/i.test(m[1])) f.other = true; c.sac = f; c.sacN = NUMS[m[1].toLowerCase()] ?? +m[1]; }
+    else if ((m = p.match(new RegExp(`^sacrifice (${N}|another) (.+)$`, 'i')))) { const f = parseFilter(m[2]); if (!f) return null; if (/another/i.test(m[1])) f.other = true; c.sac = f; c.sacN = /another/i.test(m[1]) ? 1 : NUMS[m[1].toLowerCase()] ?? +m[1]; }
     else if ((m = p.match(/^pay (\d+) life$/i))) c.life = +m[1];
     else if ((m = p.match(new RegExp(`^discard (${N}) cards?$`, 'i')))) c.discard = NUMS[m[1].toLowerCase()] ?? +m[1];
     else return null;
@@ -450,14 +459,18 @@ export function parseScript(name: string, typeLine: string, text: string): Scrip
   const isSpell = /Instant|Sorcery/.test(typeLine); const isPw = /Planeswalker/.test(typeLine);
   const short = name.split(/,| of the /)[0];
   let t = text.replace(/\s*\([^()]*\)/g, '').replace(/[−–](?=\d)/g, '-');
-  t = t.replace(new RegExp(esc(name), 'g'), '~'); if (/Legendary/.test(typeLine) && short.length > 2) t = t.replace(new RegExp(`\\b${esc(short)}\\b`, 'g'), '~');
+  t = t.replace(new RegExp(`(?<![\\w'-])${esc(name)}(?![\\w-])`, 'g'), '~'); if (/Legendary/.test(typeLine) && short.length > 2) t = t.replace(new RegExp(`\\b${esc(short)}\\b`, 'g'), '~');
   t = t.replace(/\bthis (creature|artifact|land|enchantment|equipment|aura|vehicle|token|permanent|planeswalker|class|saga)\b/gi, '~');
   const lines: string[] = [];
   for (const l of t.split('\n').map((x) => x.trim()).filter(Boolean)) { if (l.startsWith('•') && lines.length) lines[lines.length - 1] += '\n' + l; else lines.push(l); }
 
+  if (/^Battle\b/.test(typeLine)) sc.unread.push('Battles can be attacked, and flip over when defeated.');
   const spell: string[] = [];
   for (const raw of lines) {
     let m: RegExpMatchArray | null;
+    const limit = raw.match(/\b(?:Cast this spell only|This ability costs)[^.]*\./i); if (limit) sc.unread.push(limit[0]);
+    if (/^(?:Max speed|Boast|Solved|Visit|Forecast|Companion|Kicker|Squad|Reconfigure)\b.* — /.test(raw)) { sc.unread.push(raw); continue; } // keywords with rules of their own, not just a label
+    const ever = /^(?:Exhaust|Power-up) — /.test(raw); if (/^Power-up/.test(raw)) sc.unread.push('Power-up costs less on the turn this enters.');
     let line = raw.replace(/^(?!(?:Choose|Equip|Ward|Cycling)\b)[A-Z][\w'’!, -]{2,40} — (?=[A-Z{])/, '');
     // Keyword lines
     const items = line.replace(/\.$/, '').split(/[,;] (?![^{]*\})/); const kws: string[] = []; const later: (() => void)[] = [];
@@ -466,6 +479,7 @@ export function parseScript(name: string, typeLine: string, text: string): Scrip
       if (KEYWORDS.includes(l)) { kws.push(l); return true; }
       let q: RegExpMatchArray | null;
       if ((q = l.match(/^protection from (white|blue|black|red|green)(?: and from (white|blue|black|red|green))?$/))) { later.push(() => { sc.protection.push(COLOR[q![1]]); if (q![2]) sc.protection.push(COLOR[q![2]]); }); return true; }
+      if ((q = l.match(/^toxic (\d+)$/))) { later.push(() => (sc.toxic = (sc.toxic ?? 0) + +q![1])); return true; }
       if ((q = l.match(/^ward \{(\d+)\}$/))) { later.push(() => (sc.ward = +q![1])); return true; }
       return false;
     });
@@ -491,11 +505,12 @@ export function parseScript(name: string, typeLine: string, text: string): Scrip
     if (!isSpell && (m = line.match(/^([^:"“]+): (.+)$/s))) {
       const cost = parseCost(m[1]); let body = m[2]; if (!cost) { sc.unread.push(raw); continue; }
       const mm = body.match(/^Add ([^.]+)\.?(.*)$/s); const units = mm && manaUnits(mm[1]);
-      if (units) { const pain = mm![2].match(/~ deals (\d) damage to you/i); sc.mana.push({ units, cost, pain: pain ? +pain[1] : cost.life }); const only = mm![2].match(/Spend this mana only[^.]*\./i); if (only) sc.unread.push(only[0]); continue; }
+      if (units) { const pain = mm![2].match(/~ deals (\d) damage to you/i); sc.mana.push({ units, cost, pain: pain ? +pain[1] : cost.life }); let rest = mm![2].replace(/~ deals \d damage to you\.?/i, '').trim(); const ab = sc.mana.at(-1)!; const q = rest.match(new RegExp(`^Activate only if you control (?:(${N}) or more|an?) (.+?)\\.?$`, 'i')); const f = q && parseFilter(q[2].replace(/ or an? /g, ' or ')); if (f) { f.ctrl = 'you'; ab.need = { f, min: q![1] ? NUMS[q![1].toLowerCase()] ?? +q![1] : 1 }; rest = ''; }
+        if (/^Activate/i.test(rest)) { sc.mana.pop(); sc.unread.push(raw); } else if (rest) sc.unread.push(rest); continue; }
       const sorcery = /Activate only as a sorcery/i.test(body), once = /Activate only once each turn/i.test(body);
       body = body.replace(/\s*Activate only (as a sorcery|once each turn|as a sorcery and only once each turn)\.?/gi, '');
       if (/Activate (this ability )?only/i.test(body)) { sc.unread.push(raw); continue; }
-      sc.activated.push({ text: raw, cost, sorcery, once, effects: parseEffects(body).effects }); continue;
+      sc.activated.push({ text: raw, cost, sorcery, once, ...(ever && { ever }), effects: parseEffects(body).effects }); continue;
     }
     if (parseStatic(line, sc)) continue;
     if (isSpell) { spell.push(line); continue; }

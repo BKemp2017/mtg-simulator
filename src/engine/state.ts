@@ -1,5 +1,5 @@
 // Reading the board: characteristics, filters, counting. No mutation here.
-import type { CardInst, Face, Filter, Game, Lki, Num, Player, StackItem, Static, Target } from './types.ts';
+import type { CardInst, Face, Filter, Game, Lki, ManaAbility, Num, Player, StackItem, Static, Target } from './types.ts';
 import { getDef } from './cards.ts';
 
 export const faceOf = (c: CardInst): Face => { const d = getDef(c.def); return d.faces[c.face] ?? d.faces[0]; };
@@ -35,8 +35,10 @@ export function stats(g: Game, c: CardInst): Stats {
   }
   const n = (c.counters['+1/+1'] ?? 0) - (c.counters['-1/-1'] ?? 0);
   s.p += c.tp + n; s.t += c.tt + n; addKw(s, c.tkw);
+  for (const k in c.counters) if (c.counters[k] > 0 && KEYWORD_COUNTERS.has(k)) s.kw.add(k); // 122.1b
   return s;
 }
+const KEYWORD_COUNTERS = new Set(['flying', 'first strike', 'double strike', 'deathtouch', 'haste', 'hexproof', 'indestructible', 'lifelink', 'menace', 'reach', 'trample', 'vigilance']);
 const isTypeOk = (c: CardInst, f: Filter) => (f.types || f.subs || f.token !== undefined ? isType(c, 'Creature') || !!f.types?.some((t) => isType(c, t)) : true);
 const addKw = (s: Stats, kw: string[]) => { for (const k of kw) if (k.startsWith('pro')) s.pro.add(k.slice(3)); else s.kw.add(k); };
 export const has = (g: Game, c: CardInst, k: string) => stats(g, c).kw.has(k);
@@ -90,7 +92,7 @@ export function numOf(g: Game, n: Num, you: number, self?: CardInst, item?: Stac
       if (n.of === 'target') { if (item?.lki) return Math.max(0, pick(item.lki)); }
       const id = n.of === 'self' ? self?.id : n.of === 'attached' ? self?.attached : n.of === 'trig' ? item?.trig?.card : n.of === 'first' ? item?.first?.[0]?.id : item?.last?.[0]?.id;
       const c = id != null ? g.cards[id] : undefined;
-      if (n.of === 'trig' && item?.trig?.lki && c?.zone !== 'battlefield') return Math.max(0, pick(item.trig.lki));
+      if ((n.of === 'trig' || (n.of === 'self' && item?.trig?.card === self?.id)) && item?.trig?.lki && c?.zone !== 'battlefield') return Math.max(0, pick(item.trig.lki));
       return c ? Math.max(0, pick(lkiOf(g, c))) : 0;
     }
   }
@@ -114,12 +116,14 @@ export function canBlock(g: Game, b: CardInst, a: CardInst): boolean {
   return !bf.colors.some((c) => A.pro.has(c));
 }
 export const defenderPlayer = (g: Game, d: Target): number => (d.t === 'player' ? d.id : g.cards[d.id]?.ctrl ?? 0);
+/** Is an "Activate only if you control…" mana ability switched on right now? */
+export const manaOn = (g: Game, c: CardInst, a: ManaAbility) => !a.need || countF(g, a.need.f, c.ctrl, c.id) >= a.need.min;
 export const attackers = (g: Game) => permanents(g).filter((c) => c.attacking);
 
 export function cloneGame(g: Game): Game {
   const cards: Record<number, CardInst> = {};
-  for (const k in g.cards) { const c = g.cards[k]; cards[k] = { ...c, counters: { ...c.counters }, tkw: c.tkw.slice(), used: c.used.slice() }; }
+  for (const k in g.cards) { const c = g.cards[k]; cards[k] = { ...c, counters: { ...c.counters }, tkw: c.tkw.slice(), used: c.used.slice(), ...(c.spent && { spent: c.spent.slice() }) }; }
   const it = (s: StackItem): StackItem => ({ ...s, effects: s.effects.slice(), targets: s.targets.slice(), asked: s.asked.slice(), last: s.last.slice(), first: s.first.slice() });
-  const pl = (p: Player): Player => ({ ...p, library: p.library.slice(), hand: p.hand.slice(), battlefield: p.battlefield.slice(), graveyard: p.graveyard.slice(), exile: p.exile.slice(), command: p.command.slice(), pool: { ...p.pool }, cast: { ...p.cast }, cmdDmg: { ...p.cmdDmg } });
+  const pl = (p: Player): Player => ({ ...p, library: p.library.slice(), hand: p.hand.slice(), battlefield: p.battlefield.slice(), graveyard: p.graveyard.slice(), exile: p.exile.slice(), command: p.command.slice(), pool: { ...p.pool }, cast: { ...p.cast }, cmdDmg: { ...p.cmdDmg }, counters: { ...p.counters } });
   return { ...g, cards, players: g.players.map(pl), stack: g.stack.map(it), triggers: g.triggers.map(it), pending: g.pending && { ...g.pending }, blocksLeft: g.blocksLeft.slice(), asked: g.asked.slice(), log: g.log.slice() };
 }

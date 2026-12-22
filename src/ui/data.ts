@@ -13,7 +13,7 @@ export async function fetchPrintings(name: string): Promise<RawCard[]> { const r
 
 export async function loadDeck(s: SavedDeck): Promise<Deck & { offline: boolean }> {
   const { entries, bad } = parseList(s.text); const { cards, offline } = await fetchCards(entries);
-  const missing = [...bad]; const xs = entries.flatMap((e, i) => { const c = cards[i]; if (!c) { missing.push(e.name); return []; } const art = s.art?.[c.name]; const card = art ?? c; define(card); return [{ e, card }]; });
+  const missing = [...bad]; const xs = entries.flatMap((e, i) => { const c = cards[i]; if (!c) { missing.push(e.name); return []; } const art = s.art?.[c.name]; const card = art ? { ...c, id: art.id, set: art.set, collector_number: art.collector_number, artist: art.artist, hasBackImage: art.hasBackImage } : c; /* chosen art, but always today's rules text */ define(card); return [{ e, card }]; });
   let cmd = s.commanders?.map((n) => xs.find((x) => x.card.name === n)?.card.id).filter((x): x is string => !!x) ?? []; if (!cmd.length) cmd = guessCommander(xs, define);
   const rows = new Map<string, number>(); for (const x of xs) { const n = x.e.n - (cmd.includes(x.card.id) ? 1 : 0); if (n > 0) rows.set(x.card.id, (rows.get(x.card.id) ?? 0) + n); }
   return { id: s.id, name: s.name, commanders: cmd, rows: [...rows].map(([def, n]) => ({ def, n })), text: s.text, missing, offline };

@@ -6,7 +6,7 @@ import type {
 import { defineToken, getDef } from './cards.ts';
 import { abilityColors, planMana } from './mana.ts';
 import {
-  alive, attackers, canAttack, canBlock, countF, defenderPlayer, faceOf, has, isType, lkiOf, matches, nameOf, numOf, opps, permanents, sameTarget, statics, stats,
+  alive, attackers, canAttack, canBlock, countF, defenderPlayer, faceOf, has, isType, lkiOf, manaOn, matches, nameOf, numOf, opps, permanents, sameTarget, statics, stats,
 } from './state.ts';
 
 const emptyPool = (): Pool => ({ W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 });
@@ -28,7 +28,7 @@ export function newGame(o: { mode: Mode; seats: SeatSpec[]; seed?: number; horde
   };
   o.seats.forEach((s, i) => {
     const identity = [...new Set(s.commanders.flatMap((d) => getDef(d).identity))];
-    const p: Player = { id: i, name: s.name, seat: s.seat, life: s.seat === 'horde' ? 0 : 40, lost: false, library: [], hand: [], battlefield: [], graveyard: [], exile: [], command: [], pool: emptyPool(), lands: 0, extraLands: 0, cast: {}, cmdDmg: {}, identity, mulligans: 0, drewEmpty: false, dealt: 0, shuffles: 0 };
+    const p: Player = { id: i, name: s.name, seat: s.seat, life: s.seat === 'horde' ? 0 : 40, lost: false, library: [], hand: [], battlefield: [], graveyard: [], exile: [], command: [], pool: emptyPool(), lands: 0, extraLands: 0, cast: {}, cmdDmg: {}, identity, mulligans: 0, drewEmpty: false, dealt: 0, shuffles: 0, counters: {} };
     g.players.push(p);
     for (const d of s.cards) p.library.push(make(g, d, i, 'library').id);
     for (const d of s.commanders) { const c = make(g, d, i, 'command'); c.commander = true; p.command.push(c.id); p.cast[c.id] = 0; }
@@ -39,24 +39,22 @@ export function newGame(o: { mode: Mode; seats: SeatSpec[]; seed?: number; horde
 }
 function draw1(g: Game, p: Player): number | null { const id = p.library.pop(); if (id === undefined) return null; g.cards[id].zone = 'hand'; return id; }
 export function make(g: Game, def: string, owner: number, zone: Zone): CardInst {
-  const c: CardInst = { id: g.nextId++, def, face: 0, owner, ctrl: owner, zone, tapped: false, sick: true, dmg: 0, dt: false, counters: {}, tp: 0, tt: 0, tkw: [], attached: null, commander: false, token: !!getDef(def).token, attacking: null, blocking: null, blocked: false, used: [], skipUntap: false, crewed: false };
+  const c: CardInst = { id: g.nextId++, def, face: 0, owner, ctrl: owner, zone, tapped: false, sick: true, dmg: 0, dt: false, counters: {}, tp: 0, tt: 0, tkw: [], attached: null, commander: false, token: !!getDef(def).token, attacking: null, blocking: null, blocked: false, used: [], spent: undefined, skipUntap: false, crewed: false, cz: false, shock: 0, loose: false };
   g.cards[c.id] = c; return c;
 }
 
 // ---------- zones ----------
 const zoneList = (g: Game, c: CardInst): number[] | null => (c.zone === 'stack' || c.zone === 'gone' ? null : g.players[c.zone === 'battlefield' ? c.ctrl : c.owner][c.zone]);
 function pluck(g: Game, c: CardInst) { const l = zoneList(g, c); if (l) { const i = l.indexOf(c.id); if (i >= 0) l.splice(i, 1); } }
-function reset(c: CardInst) { Object.assign(c, { tapped: false, sick: true, dmg: 0, dt: false, counters: {}, tp: 0, tt: 0, tkw: [], attached: null, attacking: null, blocking: null, blocked: false, used: [], skipUntap: false, crewed: false }); }
+function reset(c: CardInst) { Object.assign(c, { tapped: false, sick: true, dmg: 0, dt: false, counters: {}, tp: 0, tt: 0, tkw: [], attached: null, attacking: null, blocking: null, blocked: false, used: [], spent: undefined, skipUntap: false, crewed: false, cz: false, shock: 0, loose: false }); }
 
 export function move(g: Game, id: number, to: Zone, o: { tapped?: boolean; ctrl?: number; bottom?: boolean; face?: number; keep?: boolean } = {}) {
   const c = g.cards[id]; if (!c || c.zone === 'gone') return; const was = c.zone; g.v++;
-  if (c.commander && (to === 'graveyard' || to === 'exile' || (was === 'battlefield' && (to === 'hand' || to === 'library')))) {
-    say(g, c.owner, `${nameOf(g, id)} goes back to the command zone.`, id, 'When your commander would leave play, you can put it in the command zone and cast it again for {2} more each time.'); to = 'command';
-  }
+  if (was === 'battlefield' && to === 'graveyard' && c.counters.finality > 0) to = 'exile'; // 122.1h
   pluck(g, c);
-  if (was === 'battlefield') for (const x of permanents(g)) if (x.attached === id) x.attached = null;
+  if (was === 'battlefield') for (const x of permanents(g)) if (x.attached === id) { x.attached = null; x.loose = true; }
   if (c.token && to !== 'battlefield') { c.zone = 'gone'; return; }
-  reset(c); c.zone = to; if (to !== 'battlefield' && to !== 'stack') { c.face = 0; c.ctrl = c.owner; }
+  reset(c); c.zone = to; if (c.commander && g.phase !== 'setup' && ['graveyard', 'exile', 'hand', 'library'].includes(to) && !(was === 'library' && to === 'hand')) c.cz = true; if (to !== 'battlefield' && to !== 'stack') { c.face = 0; c.ctrl = c.owner; }
   if (to === 'stack' || to === 'gone') return;
   if (to === 'battlefield') {
     c.ctrl = o.ctrl ?? c.ctrl; if (o.face !== undefined) c.face = o.face; g.players[c.ctrl].battlefield.push(id); g.v++;
@@ -67,7 +65,7 @@ export function move(g: Game, id: number, to: Zone, o: { tapped?: boolean; ctrl?
       else if (u) { const n = countF(g, u.count, c.ctrl) - (matches(g, c, u.count, c.ctrl) ? 1 : 0); ok = (u.min === undefined || n >= u.min) && (u.max === undefined || n <= u.max); }
       if (!ok) tapped = true;
     }
-    if (e.shock && !tapped) { if (g.players[c.ctrl].life > 12) { g.players[c.ctrl].life -= e.shock; say(g, c.ctrl, `${nameOf(g, id)}: paid ${e.shock} life so it enters untapped.`, id); } else tapped = true; }
+    if (e.shock && !tapped) { tapped = true; c.shock = e.shock; }
     c.tapped = tapped;
     const F = faceOf(c); if (F.loyalty) c.counters.loyalty = F.loyalty;
     if (e.counters) c.counters[e.counters.kind] = (c.counters[e.counters.kind] ?? 0) + numOf(g, e.counters.n, c.ctrl, c);
@@ -170,12 +168,17 @@ export function pay(g: Game, p: number, cost: string[], x = 0, skip?: number): b
 }
 function tapForMana(g: Game, id: number, ab: number) {
   const c = g.cards[id]; const a = faceOf(c).script.mana[ab]; if (a?.cost.tap) c.tapped = true;
-  if (a?.cost.sacSelf) { move(g, id, 'graveyard'); }
+  if (a?.cost.sacSelf) { fire(g, 'sacrificed', { card: c, player: c.ctrl }); fire(g, 'dies', { card: c, lki: lkiOf(g, c) }); move(g, id, 'graveyard'); }
 }
-export function tapMana(g: Game, id: number, ab: number, color: string) {
-  const c = g.cards[id]; const a = faceOf(c).script.mana[ab]; const P = g.players[c.ctrl]; if (!a || (a.cost.tap && c.tapped)) return;
+export function tapMana(g: Game, id: number, ab: number, color: string, paid?: number) {
+  const c = g.cards[id]; const a = faceOf(c).script.mana[ab]; const P = g.players[c.ctrl]; if (!a || g.over || (a.cost.tap && c.tapped) || !manaOn(g, c, a) || (a.pain && P.life <= a.pain && a.cost.life)) return;
   if (a.cost.tap && isType(c, 'Creature') && c.sick && !has(g, c, 'haste')) return;
+  if ((a.cost.sac || a.cost.discard) && paid === undefined) {
+    if (g.pending) return; const pool = a.cost.sac ? P.battlefield.filter((i) => matches(g, g.cards[i], a.cost.sac!, P.id, id)) : P.hand; if (!pool.length) return;
+    ask(g, { player: P.id, kind: 'cards', title: `${nameOf(g, id)}: ${a.cost.sac ? 'sacrifice' : 'discard'} what?`, text: 'This pays for the mana.', options: cardsT(pool), min: 1, max: 1, intent: 'lose', source: id, op: 'manaCost', amount: ab, modes: [color], optional: true }); return;
+  }
   if (a.cost.mana.length && !pay(g, c.ctrl, a.cost.mana, 0, id)) return;
+  if (paid !== undefined) { const v = g.cards[paid]; if (a.cost.sac) { fire(g, 'sacrificed', { card: v, player: P.id }); die(g, [paid], 'is sacrificed'); } else discard(g, P.id, paid); }
   tapForMana(g, id, ab); if (a.pain) P.life -= a.pain; g.v++;
   for (const u of a.units) { const cs = abilityColors(g, c.ctrl, u); const pick = cs.includes(color) ? color : cs[0]; if (pick) P.pool[pick as 'C']++; }
 }
@@ -239,6 +242,7 @@ export function abilitiesOf(g: Game, c: CardInst): { i: number; a: Activated }[]
 export function canActivate(g: Game, p: number, id: number, i: number, x = 0): Why {
   const c = g.cards[id]; const a = faceOf(c).script.activated[i]; if (!a || c.ctrl !== p) return no("You don't control it.");
   if (!hasTiming(g, p)) return no('Finish the current step first.'); if (a.sorcery && !sorceryTime(g, p)) return no('That ability works only in your main phase.');
+  if (a.ever && c.spent?.includes(i)) return no('This can only be used once.');
   if (a.once && (a.cost.loyalty !== undefined ? c.used.some((u) => faceOf(c).script.activated[u]?.cost.loyalty !== undefined) : c.used.includes(i))) return no('Already used this turn.');
   if (!nonManaOk(g, p, a.cost, c)) return no(a.cost.tap && c.sick && isType(c, 'Creature') ? 'It just arrived. Creatures need a turn before using {T} abilities.' : "You can't pay the cost.");
   if (!planMana(g, p, a.cost.mana, x, a.cost.tap || a.cost.sacSelf ? id : undefined)) return no('Not enough mana.');
@@ -266,7 +270,7 @@ export function cast(g: Game, p: number, id: number, o: { face?: number; x?: num
 }
 export function activate(g: Game, p: number, id: number, i: number, x = 0): Why {
   const w = canActivate(g, p, id, i, x); if (!w.ok) return w; const c = g.cards[id]; const a = faceOf(c).script.activated[i]; if (g.pending?.kind === 'respond') g.pending = null;
-  pay(g, p, a.cost.mana, x, a.cost.tap || a.cost.sacSelf ? id : undefined); c.used.push(i); const it = item(g, 'ability', c, a.effects, a.text); it.ctrl = p; it.x = x;
+  pay(g, p, a.cost.mana, x, a.cost.tap || a.cost.sacSelf ? id : undefined); c.used.push(i); if (a.ever) (c.spent ??= []).push(i); const it = item(g, 'ability', c, a.effects, a.text); it.ctrl = p; it.x = x;
   if (a.effects[0]?.op === 'crew') for (const k of crewWith(g, c, a.effects[0].n)!) g.cards[k].tapped = true;
   g.stack.push(it); say(g, p, `uses ${faceOf(c).name}${a.label ? ` (${a.label})` : ''}.`, id); payNonMana(g, p, a.cost, c, it); pump(g); return { ok: true };
 }
@@ -274,6 +278,7 @@ export function activate(g: Game, p: number, id: number, i: number, x = 0): Why 
 export function next(g: Game) { if (g.over || g.pending || g.stack.length) return; if (g.phase === 'main1') enter(g, 'combat'); else if (g.phase === 'main2') enter(g, 'end'); else return; pump(g); }
 export function declareAttack(g: Game, ds: { id: number; def: Target }[]) {
   if (g.phase !== 'attackers' || g.stage) return; g.stage = 1; const ok = ds.filter((d) => canAttack(g, g.cards[d.id]) && g.cards[d.id].ctrl === g.active);
+  for (const id of g.players[g.active].battlefield) { const c = g.cards[id]; const f = opps(g, g.active)[0]; if (f && has(g, c, 'mustattack') && canAttack(g, c) && !ok.some((d) => d.id === id)) { ok.push({ id, def: { t: 'player', id: f.id } }); say(g, g.active, `has to attack with ${nameOf(g, id)}.`, id); } } // 508.1d
   for (const d of ok) { const c = g.cards[d.id]; c.attacking = d.def; if (!has(g, c, 'vigilance')) c.tapped = true; }
   g.v++; if (ok.length) { g.attacked = true; const by = new Map<string, string[]>(); for (const d of ok) { const n = d.def.t === 'player' ? g.players[d.def.id].name : nameOf(g, d.def.id); by.set(n, [...(by.get(n) ?? []), nameOf(g, d.id)]); } for (const [n, l] of by) say(g, g.active, `attacks ${n} with ${tally(l)}.`, ok[0].id); }
   for (const d of ok) fire(g, 'attacks', { card: g.cards[d.id], player: defenderPlayer(g, d.def), def: d.def }); if (ok.length) fire(g, 'youAttack', { player: g.active });
@@ -285,9 +290,15 @@ export function declareBlocks(g: Game, p: number, bs: { blocker: number; attacke
   for (const [a, l] of per) { const A = g.cards[a]; if (has(g, A, 'menace') && l.length < 2) continue; A.blocked = true; for (const b of l) { g.cards[b].blocking = a; fire(g, 'blocks', { card: g.cards[b] }); } say(g, p, `blocks ${nameOf(g, a)} with ${l.map((x) => nameOf(g, x)).join(' and ')}.`, l[0]); }
   g.v++; pump(g);
 }
+/** 103.5c: the first mulligan is free in multiplayer games. Solo practice modes are just as kind. */
+const freeMulligans = (g: Game) => (g.mode === 'duel' ? 0 : 1);
 export function answer(g: Game, a: Answer) {
   const q = g.pending; if (!q) return; g.pending = null;
-  if (q.kind === 'mulligan') { const P = g.players[q.player]; if (a.yes) { g.asked.push(q.player); if (P.mulligans > 1) ask(g, { player: P.id, kind: 'bottom', title: `Put ${P.mulligans - 1} card${P.mulligans > 2 ? 's' : ''} on the bottom of your library`, text: 'The first mulligan is free in Commander. After that, each one costs you a card.', options: P.hand.map((id) => ({ t: 'card', id })), min: P.mulligans - 1, max: P.mulligans - 1, intent: 'lose' }); }
+  if (q.op === 'cz') { const c = g.cards[q.source!]; if (a.yes) { const cmd = nameOf(g, c.id); move(g, c.id, 'command'); say(g, c.owner, `${cmd} goes back to the command zone.`, c.id, 'You can cast your commander again from the command zone. It costs {2} more each time you do.'); } pump(g); return; }
+  if (q.op === 'shock') { const c = g.cards[q.source!]; if (a.yes) payShock(g, c, q.amount ?? 2); pump(g); return; }
+  if (q.op === 'manaCost') { const v = a.targets?.[0]?.id; if (v !== undefined) tapMana(g, q.source!, q.amount!, q.modes![0], v); pump(g); return; }
+  if (q.op === 'legend') { const keep = a.targets?.[0]?.id ?? q.options![0].id; die(g, q.options!.map((o) => o.id).filter((id) => id !== keep), 'is put into the graveyard'); pump(g); return; }
+  if (q.kind === 'mulligan') { const P = g.players[q.player]; if (a.yes) { g.asked.push(q.player); const k = Math.min(6, P.mulligans - freeMulligans(g)); if (k > 0) ask(g, { player: P.id, kind: 'bottom', title: `Put ${k} card${k > 1 ? 's' : ''} on the bottom of your library`, text: freeMulligans(g) ? 'Your first mulligan was free. After that, each one costs you a card.' : 'Each mulligan costs you a card in a two-player game.', options: P.hand.map((id) => ({ t: 'card', id })), min: k, max: k, intent: 'lose' }); }
     else { P.mulligans++; for (const id of P.hand) g.cards[id].zone = 'library'; P.library.push(...P.hand); P.hand = []; shuffleLibrary(g, P); for (let k = 0; k < 7; k++) P.hand.push(draw1(g, P)!); say(g, P.id, 'takes a mulligan.'); } pump(g); return; }
   if (q.kind === 'bottom') { for (const t of a.targets ?? []) move(g, t.id, 'library', { bottom: true }); pump(g); return; }
   if (q.op === 'cleanup') { for (const t of a.targets ?? []) discard(g, q.player, t.id); pump(g); return; }
@@ -330,6 +341,7 @@ function exec(g: Game, it: StackItem, i: number): boolean {
     case 'gain': gain(g, P.id, n(e.n)); return true;
     case 'lose': { const k = n(e.n); P.life -= k; if (P.seat === 'horde') mill(g, P, k); say(g, P.id, `loses ${k} life.`); return true; }
     case 'mill': mill(g, P, n(e.n)); return true;
+    case 'pcounter': { const k = n(e.n); if (P.seat === 'horde' || !k) return true; P.counters[e.kind] = (P.counters[e.kind] ?? 0) + k; say(g, P.id, `gets ${k} ${e.kind} counter${k > 1 ? 's' : ''} (${P.counters[e.kind]} now).`, it.card); return true; }
     case 'scry': case 'surveil': {
       const k = Math.min(n(e.n), P.library.length); if (!k) return true; const top = P.library.slice(-k).reverse();
       if (!ans) { ask(g, { player: P.id, kind: 'scry', title: e.op === 'scry' ? `Scry ${k}: which cards go to the bottom?` : `Surveil ${k}: which cards go to the graveyard?`, text: 'Pick the cards you don\'t want to draw. The rest stay on top.', source: it.card, options: cardsT(top), min: 0, max: k, surveil: e.op === 'surveil', intent: 'lose' }); return false; }
@@ -351,7 +363,7 @@ function exec(g: Game, it: StackItem, i: number): boolean {
       if (e.to.sel === 'who') { for (const p of who(g, it, e.to.who, i)) damage(g, s, { t: 'player', id: p }, k); return true; }
       const ts = refTargets(g, it, e.to, i); const q = g.quiet; if (ts.length > 4) { say(g, it.ctrl, `${nameOf(g, s.id)} deals ${k} to each of ${ts.length} targets.`, s.id); g.quiet = true; } ts.forEach((t, j) => damage(g, s, t, e.divided ? Math.floor(k / ts.length) + (j < k % ts.length ? 1 : 0) : k)); g.quiet = q; return true;
     }
-    case 'destroy': { const ids: number[] = []; each(e.to, (c) => { if (has(g, c, 'indestructible')) say(g, c.ctrl, `${nameOf(g, c.id)} is indestructible and survives.`, c.id); else ids.push(c.id); }); die(g, ids, 'is destroyed'); return true; }
+    case 'destroy': { const ids: number[] = []; each(e.to, (c) => { if (has(g, c, 'indestructible')) say(g, c.ctrl, `${nameOf(g, c.id)} is indestructible and survives.`, c.id); else if (c.counters.shield > 0) { c.counters.shield--; say(g, c.ctrl, `A shield counter saves ${nameOf(g, c.id)}.`, c.id); } else ids.push(c.id); }); die(g, ids, 'is destroyed'); return true; }
     case 'exile': each(e.to, (c) => { say(g, c.ctrl, `${nameOf(g, c.id)} is exiled.`, c.id); move(g, c.id, 'exile'); }); return true;
     case 'bounce': each(e.to, (c) => { say(g, c.ctrl, `${nameOf(g, c.id)} returns to its owner's hand.`, c.id); move(g, c.id, 'hand'); }); return true;
     case 'tuck': each(e.to, (c) => move(g, c.id, 'library')); return true;
@@ -386,9 +398,10 @@ function exec(g: Game, it: StackItem, i: number): boolean {
     case 'extraCombat': g.extraCombats++; say(g, it.ctrl, 'gets an additional combat phase.'); return true;
     case 'extraTurn': g.extraTurns++; say(g, it.ctrl, 'will take an extra turn.'); return true;
     case 'win': for (const p of opps(g, it.ctrl)) lose(g, p, `${g.players[it.ctrl].name} won with ${name}`); return true;
-    case 'proliferate': for (const c of permanents(g)) for (const k in c.counters) if (c.counters[k] > 0 && (c.ctrl === it.ctrl) !== k.startsWith('-')) c.counters[k]++; return true;
+    case 'proliferate': for (const c of permanents(g)) for (const k in c.counters) if (c.counters[k] > 0 && (c.ctrl === it.ctrl) !== (k.startsWith('-') || k === 'stun')) c.counters[k]++; for (const q of alive(g)) for (const k in q.counters) if (q.counters[k] > 0 && (q.id === it.ctrl) !== (k === 'poison')) q.counters[k]++; return true;
     case 'may': {
       if (!e.effects.every((x) => x.op !== 'fromHand' || P.hand.some((id) => matches(g, g.cards[id], x.f, P.id))) || !hasTargets(g, e.effects, it.ctrl, it.card)) return true;
+      { const f = e.effects[0]; if (f?.op === 'sacrifice' && f.who === 'you' && !P.battlefield.some((id) => matches(g, g.cards[id], f.f, P.id, it.card)) || f?.op === 'discard' && f.who === 'you' && !P.hand.length) return true; } // can't pay, so "if you do" can't happen
       if (!ans) { ask(g, { player: it.ctrl, kind: 'yesno', title: `${name}: use this?`, text: e.text.replace(/~/g, name), source: it.card, min: 0, max: 0, intent: e.effects.some((x) => isHarm(x)) ? 'harm' : 'help', op: e.effects[0]?.op }); return false; }
       if (!ans.yes) return true; splice(it, i, [{ op: 'noop' }, ...e.effects]); return true;
     }
@@ -413,38 +426,52 @@ export function discard(g: Game, p: number, id: number) { say(g, p, `discards ${
 export function damage(g: Game, src: CardInst, t: Target, k: number, combat = false) {
   if (k <= 0) return; const kw = stats(g, src).kw; g.v++;
   if (t.t === 'player') {
-    const P = g.players[t.id]; if (P.lost) return; g.players[src.ctrl].dealt += P.id !== src.ctrl ? k : 0;
+    const P = g.players[t.id]; if (P.lost) return; const poison = (kw.has('infect') ? k : 0) + (combat ? faceOf(src).script.toxic ?? 0 : 0); if (poison && P.seat !== 'horde') { P.counters.poison = (P.counters.poison ?? 0) + poison; say(g, P.id, `gets ${poison} poison counter${poison > 1 ? 's' : ''} (${P.counters.poison} of 10).`, src.id, 'A player with ten poison counters loses, no matter how much life they have.'); }
+    g.players[src.ctrl].dealt += P.id !== src.ctrl ? k : 0;
     if (P.seat === 'horde') { if (!combat) say(g, src.ctrl, `${nameOf(g, src.id)} deals ${k} to the horde.`, src.id); const q = g.quiet; if (combat) g.quiet = true; mill(g, P, k); g.quiet = q; }
-    else { P.life -= k; if (!combat) say(g, src.ctrl, `${nameOf(g, src.id)} deals ${k} to ${P.name} (${P.life} life).`, src.id); if (combat && src.commander) { P.cmdDmg[src.id] = (P.cmdDmg[src.id] ?? 0) + k; } }
+    else { if (!kw.has('infect')) P.life -= k; if (!combat) say(g, src.ctrl, `${nameOf(g, src.id)} deals ${k} to ${P.name} (${P.life} life).`, src.id); if (combat && src.commander) { P.cmdDmg[src.id] = (P.cmdDmg[src.id] ?? 0) + k; } }
     fire(g, 'dmgPlayer', { card: src, player: t.id, combat });
   } else if (t.t === 'card') {
     const c = g.cards[t.id]; if (c.zone !== 'battlefield' || faceOf(src).colors.some((x) => stats(g, c).pro.has(x))) return;
-    if (isType(c, 'Planeswalker') && !isType(c, 'Creature')) c.counters.loyalty = (c.counters.loyalty ?? 0) - k; else { c.dmg += k; if (kw.has('deathtouch')) c.dt = true; }
+    if (c.counters.shield > 0) { c.counters.shield--; say(g, c.ctrl, `A shield counter protects ${nameOf(g, c.id)}.`, c.id); return; } // 122.1c
+    if (isType(c, 'Planeswalker') && !isType(c, 'Creature')) c.counters.loyalty = (c.counters.loyalty ?? 0) - k; else { if (kw.has('infect') || kw.has('wither')) c.counters['-1/-1'] = (c.counters['-1/-1'] ?? 0) + k; else c.dmg += k; if (kw.has('deathtouch')) c.dt = true; }
     if (!combat) say(g, src.ctrl, `${nameOf(g, src.id)} deals ${k} to ${nameOf(g, c.id)}.`, src.id);
   }
   if (kw.has('lifelink')) gain(g, src.ctrl, k);
 }
 
+function payShock(g: Game, c: CardInst, n: number) { g.players[c.ctrl].life -= n; c.tapped = false; g.v++; say(g, c.ctrl, `pays ${n} life, so ${nameOf(g, c.id)} is untapped.`, c.id); }
+
 // ---------- state-based actions ----------
 export function lose(g: Game, P: Player, why: string) {
   if (P.lost) return; P.lost = true; P.why = why; say(g, P.id, `is out of the game: ${why}.`);
-  for (const id of P.battlefield.slice()) { g.cards[id].zone = 'gone'; } P.battlefield = []; g.stack = g.stack.filter((s) => s.ctrl !== P.id); g.triggers = g.triggers.filter((s) => s.ctrl !== P.id); g.blocksLeft = g.blocksLeft.filter((x) => x !== P.id);
+  // 800.4a: everything they own leaves, and anything they had borrowed goes back.
+  for (const id of P.battlefield.slice()) { const c = g.cards[id]; if (c.owner !== P.id && !g.players[c.owner].lost) { pluck(g, c); c.ctrl = c.owner; c.attacking = null; c.blocking = null; c.sick = true; g.players[c.owner].battlefield.push(id); } }
+  for (const c of permanents(g)) if (c.owner === P.id || c.ctrl === P.id) { pluck(g, c); c.zone = 'gone'; }
+  for (const c of permanents(g)) { if (c.attached !== null && g.cards[c.attached].zone !== 'battlefield') { c.attached = null; c.loose = true; } if (c.blocking !== null && g.cards[c.blocking].zone !== 'battlefield') c.blocking = null; } g.stack = g.stack.filter((s) => s.ctrl !== P.id); g.triggers = g.triggers.filter((s) => s.ctrl !== P.id); g.blocksLeft = g.blocksLeft.filter((x) => x !== P.id);
   for (const c of permanents(g)) if (c.attacking && defenderPlayer(g, c.attacking) === P.id) c.attacking = null; if (g.pending?.player === P.id) g.pending = null; g.v++;
 }
 function sba(g: Game): boolean {
   let did = false;
   for (const P of g.players) {
     if (P.lost || P.seat === 'horde') continue; const cmd = Object.entries(P.cmdDmg).find(([, d]) => d >= 21);
-    const why = P.life <= 0 ? 'no life left' : P.drewEmpty ? 'had to draw from an empty library' : cmd ? `21 commander damage from ${nameOf(g, +cmd[0])}` : ''; if (why) { lose(g, P, why); did = true; }
+    const why = P.life <= 0 ? 'no life left' : P.drewEmpty ? 'had to draw from an empty library' : (P.counters.poison ?? 0) >= 10 ? 'ten poison counters' : cmd ? `21 commander damage from ${nameOf(g, +cmd[0])}` : ''; if (why) { lose(g, P, why); did = true; }
   }
   const dead: number[] = [], zero: number[] = [];
   for (const c of permanents(g)) {
-    if (isType(c, 'Creature')) { const s = stats(g, c); if (s.t <= 0) zero.push(c.id); else if ((c.dmg >= s.t || (c.dt && c.dmg > 0)) && !s.kw.has('indestructible')) dead.push(c.id); }
+    const both = Math.min(c.counters['+1/+1'] ?? 0, c.counters['-1/-1'] ?? 0); if (both > 0) { c.counters['+1/+1'] -= both; c.counters['-1/-1'] -= both; g.v++; } // 704.5q
+    if (isType(c, 'Creature')) { const s = stats(g, c); if (s.t <= 0) zero.push(c.id); else if ((c.dmg >= s.t || c.dt) && !s.kw.has('indestructible')) dead.push(c.id); }
     else if (isType(c, 'Planeswalker') && (c.counters.loyalty ?? 0) <= 0) zero.push(c.id);
-    if (faceOf(c).subs.includes('Aura') && c.attached === null && !g.stack.some((s) => s.card === c.id)) zero.push(c.id);
+    if (faceOf(c).subs.includes('Aura') && c.attached === null && c.loose && !g.stack.some((s) => s.card === c.id)) zero.push(c.id);
   }
   if (dead.length || zero.length) { die(g, [...zero, ...dead]); did = true; }
-  for (const P of g.players) { const seen = new Map<string, number>(); for (const id of P.battlefield) { const F = faceOf(g.cards[id]); if (!F.supers.includes('Legendary')) continue; const old = seen.get(F.name); if (old !== undefined) { say(g, P.id, `Legend rule: only one ${F.name} can stay.`, id, 'You can control only one legendary permanent with the same name.'); die(g, [old]); did = true; break; } seen.set(F.name, id); } }
+  for (const P of g.players) { const seen = new Map<string, number>(); for (const id of P.battlefield) { const F = faceOf(g.cards[id]); if (!F.supers.includes('Legendary')) continue; const old = seen.get(F.name); if (old === undefined) { seen.set(F.name, id); continue; }
+    const same = P.battlefield.filter((x) => faceOf(g.cards[x]).name === F.name && faceOf(g.cards[x]).supers.includes('Legendary')); did = true; // 704.5j
+    if (P.seat === 'human') { ask(g, { player: P.id, kind: 'cards', title: `Legend rule: which ${F.name} do you keep?`, text: 'You can control only one legendary permanent with the same name. The others go to the graveyard.', options: cardsT(same), min: 1, max: 1, intent: 'keep', op: 'legend' }); return true; }
+    say(g, P.id, `Legend rule: only one ${F.name} can stay.`, id); die(g, same.filter((x) => x !== id), 'is put into the graveyard'); break; } }
+  for (const P of g.players) { if (P.lost) continue;
+    for (const id of P.battlefield) { const c = g.cards[id]; if (!c.shock) continue; const n = c.shock; c.shock = 0; if (P.seat === 'human') { ask(g, { player: P.id, kind: 'yesno', title: `${nameOf(g, id)}: pay ${n} life?`, text: `If you do, it enters untapped and you can use it now. You have ${P.life} life.`, source: id, min: 0, max: 0, intent: 'help', op: 'shock', amount: n }); return true; } if (P.life > 12) payShock(g, c, n); did = true; }
+    for (const key in P.cast) { const id = +key, c = g.cards[id]; if (!c.cz) continue; c.cz = false; const z = c.zone; if (z === 'gone' || z === 'command' || z === 'stack' || z === 'battlefield') continue; if (P.seat === 'human') { ask(g, { player: P.id, kind: 'yesno', title: `Put ${nameOf(g, id)} in the command zone?`, text: `Otherwise it goes to your ${z}. From the command zone, you can cast it again for {2} more each time.`, source: id, min: 0, max: 0, intent: 'help', op: 'cz' }); return true; } const nm = nameOf(g, id); move(g, id, 'command'); say(g, P.id, `${nm} goes back to the command zone.`, id); did = true; } }
   // Results
   const left = alive(g); const human = g.players.find((p) => p.seat === 'human');
   const horde = g.players.find((p) => p.seat === 'horde');
@@ -497,7 +524,7 @@ function advance(g: Game): boolean {
   const P = g.players[g.active];
   switch (g.phase) {
     case 'setup': {
-      for (const p of g.players) if ((p.seat === 'human' || p.seat === 'ai') && !g.asked.includes(p.id)) { const lands = p.hand.filter((id) => isType(g.cards[id], 'Land')).length; ask(g, { player: p.id, kind: 'mulligan', title: 'Keep this hand?', text: `${lands} land${lands === 1 ? '' : 's'} and ${7 - lands} spells.${p.mulligans ? '' : ' Your first mulligan is free.'}`, options: cardsT(p.hand), min: 0, max: 0 }); return true; }
+      for (const p of g.players) if ((p.seat === 'human' || p.seat === 'ai') && !g.asked.includes(p.id)) { const lands = p.hand.filter((id) => isType(g.cards[id], 'Land')).length; ask(g, { player: p.id, kind: 'mulligan', title: 'Keep this hand?', text: `${lands} land${lands === 1 ? '' : 's'} and ${7 - lands} spells.${p.mulligans ? '' : freeMulligans(g) ? ' Your first mulligan is free.' : ' With only two players, every mulligan costs a card.'}`, options: cardsT(p.hand), min: 0, max: 0 }); return true; }
       beginTurn(g); return true;
     }
     case 'untap': enter(g, 'upkeep'); fire(g, 'upkeep', { player: g.active }); return true;
@@ -536,7 +563,7 @@ export function pump(g: Game) {
       if (g.over || g.pending) return;
       if (g.players[g.active].lost && g.phase !== 'setup' && !g.stack.length) { g.triggers = []; endCombat(g); for (const c of permanents(g)) { c.dmg = 0; c.tp = c.tt = 0; c.tkw = []; } beginTurn(g); continue; }
       // Active player's triggers go on the stack first, so they resolve last.
-      if (g.triggers.length && (!top || top.announced)) { const ord = (s: StackItem) => (s.ctrl - g.active + g.players.length) % g.players.length; const ts = g.triggers.sort((a, b) => ord(a) - ord(b)); g.triggers = []; g.stack.push(...ts.reverse()); if (g.stack.length > 250) { say(g, g.active, 'Too many triggers at once, so the rest were skipped.'); g.stack.length = 100; } continue; }
+      if (g.triggers.length && (!top || top.announced)) { const ord = (s: StackItem) => (s.ctrl - g.active + g.players.length) % g.players.length; const ts = g.triggers.reverse().sort((a, b) => ord(a) - ord(b)); g.triggers = []; g.stack.push(...ts); if (g.stack.length > 250) { say(g, g.active, 'Too many triggers at once, so the rest were skipped.'); g.stack.length = 100; } continue; }
     }
     if (top) { step(g, top); continue; }
     if (!advance(g)) return;
@@ -562,26 +589,31 @@ function step(g: Game, it: StackItem) {
   if (!it.resolving) {
     if (it.kind === 'spell' && offerWindow(g, `${g.players[it.ctrl].name} casts ${faceOf(c).name}`, 'You can respond before it resolves. The last thing put on the stack happens first.', it.asked, it.ctrl)) return;
     it.resolving = true; const ts = it.targets.flatMap((t) => t ?? []);
-    if (it.kind === 'spell' && ts.length && ts.every((t) => (t.t === 'card' && g.cards[t.id].zone !== 'battlefield' && g.cards[t.id].zone !== 'graveyard') || (t.t === 'player' && g.players[t.id].lost))) { say(g, it.ctrl, `${faceOf(c).name} fizzles: its target is gone.`, c.id); finish(g, it, true); return; }
+    // 608.2b: check every target again. Illegal ones are ignored; if they're all illegal, nothing happens.
+    if (ts.length) {
+      it.targets = it.targets.map((t, k) => { const spec = t?.length ? specOf(it.effects[k]) : null; if (!t || !spec) return t; const ok = options(g, spec, it.ctrl, it.card); return t.filter((x) => ok.some((o) => sameTarget(o, x))); });
+      if (!it.targets.some((t) => t?.length)) { say(g, it.ctrl, `${faceOf(c).name} does nothing: its target is no longer legal.`, c.id, 'Targets are checked twice: when you choose them, and again when the spell or ability resolves.'); finish(g, it); return; }
+    }
     const F = faceOf(c); if (it.kind === 'spell' && !F.types.includes('Instant') && !F.types.includes('Sorcery')) { c.ctrl = it.ctrl; const face = c.face; move(g, c.id, 'battlefield', { ctrl: it.ctrl, face }); }
   }
   while (it.i < it.effects.length) { if (!exec(g, it, it.i)) return; it.i++; if (g.over) return; }
-  finish(g, it, false);
+  finish(g, it);
 }
-function finish(g: Game, it: StackItem, fizzled: boolean) {
-  g.stack = g.stack.filter((s) => s !== it); const c = g.cards[it.card]; if (it.kind === 'spell' && c.zone === 'stack') move(g, c.id, 'graveyard'); void fizzled;
+function finish(g: Game, it: StackItem) {
+  g.stack = g.stack.filter((s) => s !== it); const c = g.cards[it.card]; if (it.kind === 'spell' && c.zone === 'stack') move(g, c.id, 'graveyard');
 }
 
 // ---------- by-hand controls ----------
 export type Manual =
   | { m: 'move'; id: number; to: Zone; bottom?: boolean; ctrl?: number; tapped?: boolean } | { m: 'tap'; id: number } | { m: 'counter'; id: number; kind: string; n: number } | { m: 'damage'; id: number; n: number }
   | { m: 'pump'; id: number; p: number; t: number } | { m: 'attach'; id: number; to: number | null } | { m: 'copy'; id: number } | { m: 'flip'; id: number } | { m: 'control'; id: number; p: number } | { m: 'life'; p: number; n: number } | { m: 'setlife'; p: number; n: number }
-  | { m: 'draw'; p: number; n: number } | { m: 'mill'; p: number; n: number } | { m: 'shuffle'; p: number } | { m: 'token'; p: number; tok: TokenSpec; n?: number } | { m: 'mana'; p: number; c: string } | { m: 'cmd'; p: number; id: number; n: number } | { m: 'discard'; p: number; id: number } | { m: 'destroy'; id: number } | { m: 'untapAll'; p: number };
+  | { m: 'draw'; p: number; n: number } | { m: 'mill'; p: number; n: number } | { m: 'shuffle'; p: number } | { m: 'token'; p: number; tok: TokenSpec; n?: number } | { m: 'mana'; p: number; c: string } | { m: 'pcounter'; p: number; kind: string; n: number } | { m: 'cmd'; p: number; id: number; n: number } | { m: 'discard'; p: number; id: number } | { m: 'destroy'; id: number } | { m: 'untapAll'; p: number };
 function handText(g: Game, a: Manual, n: string): string {
   const who = 'p' in a ? g.players[a.p].name : '';
   switch (a.m) {
     case 'move': return `${n} moved to ${a.to === 'battlefield' ? 'the battlefield' : a.to}`; case 'destroy': return `${n} put in the graveyard`; case 'tap': return `${n} ${g.cards[a.id].tapped ? 'tapped' : 'untapped'}`;
     case 'counter': return `${n} ${a.n > 0 ? 'gets' : 'loses'} a ${a.kind} counter`; case 'damage': return `${a.n} damage to ${n}`; case 'pump': return `${n} gets +${a.p}/+${a.t} this turn`; case 'attach': return a.to === null ? `${n} unattached` : `${n} attached to ${nameOf(g, a.to)}`; case 'copy': return `copied ${n}`; case 'flip': return `${n} turned over`; case 'control': return `${who} controls ${n}`;
+    case 'pcounter': return `${who} ${a.n > 0 ? 'gets' : 'loses'} a ${a.kind} counter`;
     case 'life': return `${who} ${a.n < 0 ? 'loses' : 'gains'} ${Math.abs(a.n)} life`; case 'setlife': return `${who} set to ${a.n} life`; case 'draw': return `${who} draws ${a.n}`; case 'mill': return `${who} mills ${a.n}`; case 'shuffle': return `${who}'s library shuffled`; case 'token': return `${who} gets ${(a.n ?? 1) > 1 ? a.n : 'a'} ${a.tok.p !== undefined ? `${a.tok.p}/${a.tok.t} ` : ''}${a.tok.name} token${(a.n ?? 1) > 1 ? 's' : ''}`; case 'mana': return `${who} gets one mana`; case 'cmd': return `${who} takes ${a.n} commander damage from ${n}`; case 'discard': return `${who} discards ${n}`; case 'untapAll': return `${who} untaps everything`;
   }
 }
@@ -594,6 +626,7 @@ export function manual(g: Game, a: Manual) {
     case 'copy': { const c = g.cards[a.id]; const k = make(g, c.def, c.ctrl, 'gone'); k.token = true; k.zone = 'stack'; k.face = c.face; move(g, k.id, 'battlefield', { ctrl: c.ctrl, face: c.face }); break; }
     case 'control': { const c = g.cards[a.id]; pluck(g, c); c.ctrl = a.p; g.players[a.p].battlefield.push(c.id); break; } case 'life': g.players[a.p].life += a.n; break; case 'setlife': g.players[a.p].life = a.n; break;
     case 'draw': drawCards(g, a.p, a.n); break; case 'mill': mill(g, g.players[a.p], a.n); break; case 'shuffle': shuffleLibrary(g, g.players[a.p]); break; case 'token': for (let i = 0; i < (a.n ?? 1); i++) token(g, a.p, a.tok); break; case 'mana': g.players[a.p].pool[a.c as 'C']++; break;
+    case 'pcounter': { const c = g.players[a.p].counters; c[a.kind] = Math.max(0, (c[a.kind] ?? 0) + a.n); break; }
     case 'cmd': g.players[a.p].cmdDmg[a.id] = Math.max(0, (g.players[a.p].cmdDmg[a.id] ?? 0) + a.n); break; case 'discard': discard(g, a.p, a.id); break; case 'untapAll': for (const id of g.players[a.p].battlefield) g.cards[id].tapped = false; break;
   }
   g.v++; if (a.m !== 'draw' && a.m !== 'mill') say(g, 'p' in a ? a.p : g.cards[(a as { id: number }).id]?.ctrl ?? 0, `By hand: ${handText(g, a, n).replace(/^You's/, 'your').replace(/^You (\w+?)s\b/, 'you $1')}.`); if (!g.pending) pump(g);

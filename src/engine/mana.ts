@@ -1,7 +1,7 @@
 // Works out which permanents to tap for a cost, the way a careful player would:
 // colourless and single-colour sources first, painful or one-shot sources last.
 import type { Game, ManaAbility } from './types.ts';
-import { faceOf, has, isType, opps, stats } from './state.ts';
+import { faceOf, has, manaOn, isType, opps, stats } from './state.ts';
 
 interface Unit { src: number; ab: number; colors: string[]; rank: number; pain: Record<string, number>; abOf: Record<string, number>; filter: boolean; sac: boolean }
 export interface Plan { units: { src: number; ab: number; color: string; pain: number; sac: boolean }[]; spare: { src: number; ab: number; color: string }[]; pool: string[]; life: number }
@@ -24,7 +24,7 @@ export function manaSources(g: Game, p: number, skip?: number): Unit[] {
   for (const id of g.players[p].battlefield) {
     const c = g.cards[id]; if (id === skip) continue; const abs = faceOf(c).script.mana; if (!abs.length) continue;
     const creature = isType(c, 'Creature');
-    const ok = abs.map((a, i) => ({ a, i })).filter(({ a }) => !(a.cost.tap && (c.tapped || (creature && c.sick && !has(g, c, 'haste')))) && !a.cost.sac && !a.cost.discard);
+    const ok = abs.map((a, i) => ({ a, i })).filter(({ a }) => !(a.cost.tap && (c.tapped || (creature && c.sick && !has(g, c, 'haste')))) && !a.cost.sac && !a.cost.discard && manaOn(g, c, a));
     if (!ok.length) continue;
     const isFilter = (a: ManaAbility) => a.cost.mana.length > 0;
     const keep = ok.filter(({ a }) => !a.cost.sacSelf); const best = (keep.length ? keep : ok).reduce((x, y) => (net(y.a) > net(x.a) ? y : x)); // never sacrifice a land that could just tap

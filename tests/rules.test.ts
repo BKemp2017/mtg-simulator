@@ -6,26 +6,7 @@ import { faceOf, stats } from '../src/engine/state.ts';
 import { planMana } from '../src/engine/mana.ts';
 import { simulate, smartAct } from '../src/engine/sim.ts';
 import type { Game } from '../src/engine/types.ts';
-import { card, land } from './helpers.ts';
-
-const mountain = land('Mountain', 'R'), plains = land('Plains', 'W'), island = land('Island', 'U');
-const cmd = card('Test Captain', 'Legendary Creature — Human', { cost: '{1}{R}', pt: '3/3' });
-const bear = card('Bear', 'Creature — Bear', { cost: '{1}{R}', pt: '2/2' });
-const filler = card('Filler', 'Artifact', { cost: '{9}' });
-
-/** Two players, empty hands, player 0 in their first main phase. */
-function game(other: 'ai' | 'dummy' | 'human' = 'ai'): Game {
-  const seat = (name: string, s: 'human' | 'ai' | 'dummy') => ({ name, seat: s, commanders: s === 'dummy' ? [] : [cmd], cards: s === 'dummy' ? [] : Array(40).fill(filler) });
-  const g = newGame({ mode: 'duel', seats: [seat('Me', 'human'), seat('Them', other)], seed: 7 });
-  while (g.pending?.kind === 'mulligan') answer(g, { yes: true });
-  for (const p of g.players) { for (const id of p.hand.slice()) move(g, id, 'library'); }
-  expect(g.phase).toBe('main1'); return g;
-}
-const put = (g: Game, def: string, p = 0, sick = false) => { const c = make(g, def, p, 'gone'); c.zone = 'stack'; move(g, c.id, 'battlefield', { ctrl: p }); c.sick = sick; if (!g.pending) pump(g); return c; };
-const hand = (g: Game, def: string, p = 0) => { const c = make(g, def, p, 'hand'); g.players[p].hand.push(c.id); return c; };
-const lands = (g: Game, n: number, def = mountain, p = 0) => { for (let i = 0; i < n; i++) put(g, def, p); };
-const swing = (g: Game, ids: number[]) => { next(g); declareAttack(g, ids.map((id) => ({ id, def: { t: 'player', id: 1 } }))); };
-const settle = (g: Game) => { for (let i = 0; i < 50 && waiting(g) && (waiting(g)!.kind === 'prompt' || waiting(g)!.kind === 'block'); i++) autoAct(g); };
+import { bear, card, cmd, filler, game, hand, island, lands, mountain, plains, put, settle, swing } from './helpers.ts';
 
 describe('mana', () => {
   it('needs the right colors, not only enough lands', () => { const g = game(); lands(g, 3, island); const b = hand(g, bear); expect(canCast(g, 0, b.id).ok).toBe(false); put(g, mountain); expect(canCast(g, 0, b.id).ok).toBe(true); });
@@ -39,10 +20,10 @@ describe('commander rules', () => {
   it('starts at 40 life with the commander in the command zone', () => { const g = game(); expect(g.players[0].life).toBe(40); expect(g.players[0].command).toHaveLength(1); });
   it('adds {2} for each earlier cast, and returns to the command zone on death', () => {
     const g = game(); lands(g, 6); const id = g.players[0].command[0]; expect(cast(g, 0, id).ok).toBe(true); expect(g.cards[id].zone).toBe('battlefield');
-    g.cards[id].dmg = 5; pump(g); expect(g.cards[id].zone).toBe('command'); expect(costOf(g, 0, g.cards[id])).toEqual(['1', 'R', '2']);
+    g.cards[id].dmg = 5; pump(g); expect(g.pending?.op).toBe('cz'); answer(g, { yes: true }); expect(g.cards[id].zone).toBe('command'); expect(costOf(g, 0, g.cards[id])).toEqual(['1', 'R', '2']);
   });
   it('knocks a player out at 21 commander damage', () => { const g = game(); const id = g.players[0].command[0]; move(g, id, 'battlefield', { ctrl: 0 }); g.cards[id].sick = false; g.cards[id].counters['+1/+1'] = 18; swing(g, [id]); settle(g); expect(g.players[1].lost).toBe(true); expect(g.players[1].life).toBe(19); expect(g.players[1].why).toContain('21 commander damage'); });
-  it('applies the legend rule', () => { const g = game(); const L = card('Twin', 'Legendary Creature — Elf', { pt: '1/1' }); put(g, L); put(g, L); expect(g.players[0].battlefield.filter((i) => faceOf(g.cards[i]).name === 'Twin')).toHaveLength(1); });
+  it('704.5j: you choose which legend to keep', () => { const g = game(); const L = card('Twin', 'Legendary Creature — Elf', { pt: '1/1' }); const a = put(g, L), b = put(g, L); expect(g.pending?.op).toBe('legend'); answer(g, { targets: [{ t: 'card', id: a.id }] }); expect([a.zone, b.zone]).toEqual(['battlefield', 'graveyard']); });
 });
 
 describe('combat', () => {

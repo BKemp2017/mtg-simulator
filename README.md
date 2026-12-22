@@ -115,12 +115,30 @@ Handled: the stack, commander tax, commander damage, color identity, the command
 
 The game reads each card's text and runs the patterns it knows. When it meets something it doesn't know, it stops, shows you the exact words, and you apply them with the by-hand controls. The deck view lists those cards before you start.
 
-Simplified for now:
+If it can't tell for certain what a card means, it asks you instead of guessing.
+
+### What it keeps track of for you
+
+Life, commander damage, commander tax, poison, energy and experience, +1/+1, -1/-1, loyalty, shield, stun and other counters, creature sizes, damage, tokens and Treasures. Treasures are spent for mana when you need them, after your lands. When a card has to be done by hand, use **Change by hand** (**More** on a phone) or right-click the card to change any of these.
+
+### Keeping up with the rules
+
+This version was checked against the Comprehensive Rules of November 6, 2026 and the Commander update of December 14, 2026.
+
+- **Updates by itself:** card wording, the banned list and the Game Changers list, from Scryfall. They're refreshed when you load a deck, if the saved copy is more than two days old.
+- **Tells you:** once a day it looks for a new edition of the Comprehensive Rules. If one is out, it compares the rules this game relies on, and the button on the main menu shows you exactly which ones changed.
+- **Needs new code:** a program can't safely rewrite its own referee, so changes to how the rules work need an update to this repository. After updating the engine, run `node scripts/rules-snapshot.mjs "MagicCompRules YYYYMMDD.txt" YYYY-MM-DD` to record the edition it was checked against. The bracket limits, fast mana and mass land denial lists are in `src/data/rules.json`.
+
+The deck view also estimates your deck's bracket from its Game Changers, fast mana and mass land denial. It can't spot two-card combos.
+
+### Simplified for now
+
 
 - You're offered a chance to respond when an opponent casts a spell, after attacks, after blocks, and as each opponent's turn ends. You need an instant or flash card you can afford.
-- Attacks go at players, not at planeswalkers.
+- Battles can't be attacked.
 - Kicker, flashback and similar alternative ways to cast are done by hand. Split and adventure cards use their first half. Double-faced lands and spells let you choose a side.
 - "Spend this mana only on…" limits aren't enforced.
+- Some keywords with rules of their own, such as Max speed, Boast and Companion, are done by hand.
 - When several of your triggers happen at once, the game picks the order.
 - Computer opponents don't bluff or make deals, and skip card text the game can't automate.
 
@@ -131,7 +149,7 @@ Simplified for now:
 - `src/ui/` is the React app.
 - `server/` is a small local server that fetches from Scryfall within its rate limits and caches everything. It gets precon lists from MTGJSON and keeps your decks in `.data/decks.json`. It only listens on this computer; Tailscale forwards to it.
 
-`npm run dev` starts a live-reloading version and `npm test` runs the tests.
+`npm run dev` starts a live-reloading version and `npm test` runs the tests. `npm run test:coverage` shows what they cover. `tests/current-rules.test.ts` names the official rule behind each test, and `tests/legal.test.ts` plays whole games checking that everything the computer or the coach suggests is legal.
 
 ## Credits
 

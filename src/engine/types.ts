@@ -12,7 +12,7 @@ export interface RawFace {
 export interface RawCard extends RawFace {
   id: string; oracle_id?: string; layout?: string; cmc?: number; color_identity?: string[]; keywords?: string[];
   legalities?: Record<string, string>; card_faces?: RawFace[]; set?: string; collector_number?: string;
-  artist?: string; scryfall_uri?: string; hasBackImage?: boolean; token?: boolean;
+  artist?: string; game_changer?: boolean; scryfall_uri?: string; hasBackImage?: boolean; token?: boolean;
 }
 
 export type Zone = 'library' | 'hand' | 'battlefield' | 'graveyard' | 'exile' | 'command' | 'stack' | 'gone';
@@ -45,6 +45,7 @@ export type Sel = { sel: 'target'; t: TargetSpec } | { sel: 'all'; f: Filter } |
 
 export type Effect =
   | { op: 'draw' | 'mill' | 'scry' | 'surveil' | 'gain' | 'lose'; n: Num; who: Who }
+  | { op: 'pcounter'; kind: string; n: Num; who: Who }
   | { op: 'discard'; n: Num; who: Who; random?: boolean; hand?: boolean }
   | { op: 'sacrifice'; n: Num; who: Who; f: Filter; greatest?: boolean }
   | { op: 'damage'; n: Num; to: Sel | { sel: 'who'; who: Who }; from?: Ref; divided?: boolean }
@@ -70,8 +71,8 @@ export interface TokenSpec { name: string; p?: number; t?: number; colors: strin
 export interface Cost {
   mana: string[]; tap?: boolean; untapSelf?: boolean; sacSelf?: boolean; sac?: Filter; sacN?: number; life?: number; discard?: number; loyalty?: number; exert?: boolean;
 }
-export interface Activated { text: string; cost: Cost; effects: Effect[]; sorcery?: boolean; once?: boolean; zone?: 'hand' | 'battlefield'; label?: string }
-export interface ManaAbility { units: string[][]; cost: Cost; pain?: number }
+export interface Activated { text: string; cost: Cost; effects: Effect[]; sorcery?: boolean; once?: boolean; /** once for as long as it stays on the battlefield */ ever?: boolean; zone?: 'hand' | 'battlefield'; label?: string }
+export interface ManaAbility { units: string[][]; cost: Cost; pain?: number; /** "Activate only if you control…" */ need?: { f: Filter; min: number } }
 
 export type TriggerOn =
   | 'etb' | 'dies' | 'attacks' | 'blocks' | 'dmgPlayer' | 'upkeep' | 'draw' | 'end' | 'combat' | 'main' | 'cast' | 'gainLife' | 'drawCard' | 'discards' | 'youAttack' | 'sacrificed' | 'becomesTarget';
@@ -88,7 +89,7 @@ export type Static =
   | { s: 'cdaPT'; n: Num; p: boolean; t: boolean };
 
 export interface Script {
-  keywords: string[]; ward?: number; protection: string[];
+  keywords: string[]; ward?: number; toxic?: number; protection: string[];
   triggers: Trigger[]; activated: Activated[]; mana: ManaAbility[]; statics: Static[];
   spell: Effect[]; enchant?: TargetSpec;
   addCost?: Cost; enters: { tapped?: boolean; unless?: { count: Filter; min?: number; max?: number } | 'twoOpps'; shock?: number; counters?: { n: Num; kind: string } };
@@ -109,7 +110,9 @@ export interface CardInst {
   id: number; def: string; face: number; owner: number; ctrl: number; zone: Zone;
   tapped: boolean; sick: boolean; dmg: number; dt: boolean; counters: Record<string, number>;
   tp: number; tt: number; tkw: string[]; attached: number | null; commander: boolean; token: boolean;
-  attacking: Target | null; blocking: number | null; blocked: boolean; used: number[]; skipUntap: boolean; crewed: boolean;
+  attacking: Target | null; blocking: number | null; blocked: boolean; used: number[]; spent?: number[]; skipUntap: boolean; crewed: boolean;
+  /** Waiting on a question: go to the command zone (903.9a)? Pay life to enter untapped? `loose` marks an Aura whose host left. */
+  cz: boolean; shock: number; loose: boolean;
 }
 
 export type Pool = Record<Color | 'C', number>;
@@ -121,6 +124,8 @@ export interface Player {
   identity: string[]; mulligans: number; drewEmpty: boolean; dealt: number;
   /** Counts shuffles, so the table knows when to animate one. */
   shuffles: number;
+  /** Poison, energy, experience and anything else a player collects. */
+  counters: Record<string, number>;
 }
 
 export interface StackItem {

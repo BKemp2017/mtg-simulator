@@ -7,7 +7,7 @@ import { manaAvailable, manaSources, planMana } from './mana.ts';
 import { attackers, canAttack, canBlock, countF, defenderPlayer, faceOf, has, isType, matches, mvOf, nameOf, numOf, opps, permanents, stats } from './state.ts';
 import { costValue } from './cards.ts';
 
-const KW: Record<string, number> = { flying: 2, 'first strike': 1, 'double strike': 3, deathtouch: 2, lifelink: 1.5, vigilance: 0.7, haste: 0.8, trample: 1, menace: 1, hexproof: 1.2, indestructible: 3, reach: 0.4, defender: -2 };
+const KW: Record<string, number> = { flying: 2, 'first strike': 1, 'double strike': 3, deathtouch: 2, lifelink: 1.5, vigilance: 0.7, haste: 0.8, trample: 1, menace: 1, hexproof: 1.2, indestructible: 3, reach: 0.4, defender: -2, infect: 2, wither: 0.5 };
 export function value(g: Game, c: CardInst): number {
   const F = faceOf(c); let v = 0; const sc = F.script;
   if (isType(c, 'Creature')) { const s = stats(g, c); v += s.p * 1.1 + s.t * 0.7; for (const k of s.kw) v += (KW[k] ?? 0) * (k === 'flying' || k === 'double strike' ? Math.max(1, s.p / 4) : 1); } else v += mvOf(c) * 0.9;
@@ -47,7 +47,7 @@ export function pickAnswer(g: Game, q: Pending): Answer {
   switch (q.kind) {
     case 'mulligan': return { yes: goodHand(g, q.player) };
     case 'respond': return {}; case 'manual': return {};
-    case 'yesno': return { yes: true };
+    case 'yesno': return { yes: q.op !== 'shock' || g.players[q.player].life > 12 };
     case 'mode': { const it = g.stack.at(-1); const m = it?.effects.find((e) => e.op === 'modal') as Extract<Effect, { op: 'modal' }> | undefined; let best = 0, bs = -1e9; (q.modes ?? []).forEach((t, i) => { const e = m?.modes.find((x) => x.text.replace(/~/g, nameOf(g, it!.card)) === t); const s = e ? e.effects.reduce((a, x) => a + effectWorth(g, x, q.player, it!.card), 0) : 0; if (s > bs) { bs = s; best = i; } }); return { mode: best }; }
     case 'scry': return { targets: o.filter((t) => { const c = g.cards[t.id]; const lands = g.players[q.player].battlefield.filter((x) => isType(g.cards[x], 'Land')).length; return isType(c, 'Land') ? lands >= 6 : mvOf(c) > lands + 3 || (lands < 3 && mvOf(c) > 4); }) };
     default: {
@@ -67,7 +67,7 @@ export function effectWorth(g: Game, e: Effect, me: number, src: number, x = 0):
   switch (e.op) {
     case 'draw': return side('who' in e && e.who) * n * 2.4; case 'gain': return side(e.who) * n * 0.3; case 'lose': return -side(e.who) * n * 0.35 * (e.who === 'eachOpp' ? opps(g, me).length : 1);
     case 'discard': return e.who === 'you' ? -1.5 * n : 1.8 * n * (e.who === 'eachOpp' ? opps(g, me).filter((p) => p.hand.length).length : 1); case 'scry': case 'surveil': return 0.6 * n; case 'mill': return 0.1;
-    case 'token': return e.who === 'you' ? n * (e.tok.p !== undefined ? e.tok.p * 1.1 + (e.tok.t ?? 0) * 0.7 + e.tok.kw.length : 1.6) : 0;
+    case 'pcounter': return (e.kind === 'poison' ? -side(e.who) * 2 : side(e.who)) * n; case 'token': return e.who === 'you' ? n * (e.tok.p !== undefined ? e.tok.p * 1.1 + (e.tok.t ?? 0) * 0.7 + e.tok.kw.length : 1.6) : 0;
     case 'search': return e.dest === 'battlefield' ? 4 : 4.5; case 'recur': return 4; case 'fromHand': return 6;
     case 'sacrifice': return e.who === 'eachOpp' ? 3 * opps(g, me).length : e.who === 'you' ? -2.5 : 3;
     case 'damage': {
@@ -169,6 +169,8 @@ export function planAttack(g: Game, p: number): AttackPlan[] {
     const mustStay = need && guard < Math.ceil(crack / 6) && !s.kw.has('vigilance') && best!.v < 8;
     if (mustStay) { guard++; continue; } if (best && best.v > 0.4 && !(a.commander && best.v < 2)) out.push({ id: a.id, def: { t: 'player', id: best.t.f.id }, why: best.why });
   }
+  // A planeswalker that one unblocked attacker can finish is worth more than the same damage to a player.
+  for (const f of foes) for (const id of g.players[f.id].battlefield) { const w = g.cards[id]; if (!isType(w, 'Planeswalker') || isType(w, 'Creature')) continue; const hit = out.filter((o) => o.def.t === 'player' && o.def.id === f.id && stats(g, g.cards[o.id]).p >= (w.counters.loyalty ?? 0) && o.why.includes('nothing that can block')).sort((x, y) => stats(g, g.cards[x.id]).p - stats(g, g.cards[y.id]).p)[0]; if (hit) { hit.def = { t: 'card', id }; hit.why = `It can take out ${nameOf(g, id)}.`; } }
   return out;
 }
 export interface BlockPlan { blocker: number; attacker: number; why: string }

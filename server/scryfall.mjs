@@ -8,7 +8,7 @@ const API = 'https://api.scryfall.com';
 const HEADERS = { 'User-Agent': 'mtg-simulator/0.1 (personal Commander trainer; github.com/BKemp2017/mtg-simulator)', Accept: 'application/json;q=0.9,*/*;q=0.8' };
 const DAY = 86400e3; const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-export function createScryfall({ dir = path.resolve('.card-cache'), fetchFn = fetch, gap = 550, maxAge = 14 * DAY, now = Date.now } = {}) {
+export function createScryfall({ dir = path.resolve('.card-cache'), fetchFn = fetch, gap = 550, maxAge = 2 * DAY, now = Date.now } = {}) {
   let chain = Promise.resolve(); let last = 0;
   /** One API call at a time, spaced out: Scryfall allows 2 per second on these endpoints. */
   const api = (url, init = {}) => (chain = chain.catch(() => {}).then(async () => {
@@ -25,7 +25,7 @@ export function createScryfall({ dir = path.resolve('.card-cache'), fetchFn = fe
 
   const slim = (c) => ({
     id: c.id, oracle_id: c.oracle_id, name: c.name, layout: c.layout, cmc: c.cmc, mana_cost: c.mana_cost, type_line: c.type_line, oracle_text: c.oracle_text, power: c.power, toughness: c.toughness, loyalty: c.loyalty, colors: c.colors, color_identity: c.color_identity,
-    keywords: c.keywords, legalities: { commander: c.legalities?.commander }, set: c.set, collector_number: c.collector_number, artist: c.artist, scryfall_uri: c.scryfall_uri, hasBackImage: !!c.card_faces?.[1]?.image_uris,
+    keywords: c.keywords, legalities: { commander: c.legalities?.commander }, game_changer: c.game_changer, set: c.set, collector_number: c.collector_number, artist: c.artist, scryfall_uri: c.scryfall_uri, hasBackImage: !!c.card_faces?.[1]?.image_uris,
     card_faces: c.card_faces?.map((f) => ({ name: f.name, mana_cost: f.mana_cost, type_line: f.type_line, oracle_text: f.oracle_text, power: f.power, toughness: f.toughness, loyalty: f.loyalty, colors: f.colors })),
   });
   const remember = async (c) => { await save(byId(c.id), JSON.stringify({ at: now(), v: { front: c.image_uris ?? c.card_faces?.[0]?.image_uris, back: c.card_faces?.[1]?.image_uris } })); return slim(c); };

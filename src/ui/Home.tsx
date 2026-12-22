@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Mode, RawCard, Skill } from '../engine/types.ts';
 import { define, getDef } from '../engine/cards.ts';
 import type { Deck } from '../engine/deck.ts';
-import { automation, canCommand, checkDeck } from '../engine/deck.ts';
+import { automation, bracketOf, canCommand, checkDeck } from '../engine/deck.ts';
 import type { Difficulty } from '../engine/horde.ts';
 import { CardImage } from './Card.tsx';
 import type { SavedDeck } from './data.ts';
@@ -41,7 +41,7 @@ export function Home({ focus, onStart, onResume, onTitle }: { focus: 'play' | 'd
   /** Editing a starter deck saves your own copy of it. */
   const own = (s: SavedDeck): SavedDeck => (s.builtin || s.precon ? { ...s, id: newId(), builtin: undefined, precon: undefined, name: `${s.name} (mine)` } : s);
   const change = (p: Partial<SavedDeck>) => { const s = { ...own(cur), ...p }; update(s); setSel(s.id); };
-  const issues = useMemo(() => (deck ? checkDeck(deck) : []), [deck]); const auto = useMemo(() => (deck ? automation(deck) : null), [deck]);
+  const issues = useMemo(() => (deck ? checkDeck(deck) : []), [deck]); const power = useMemo(() => (deck ? bracketOf(deck) : null), [deck]); const auto = useMemo(() => (deck ? automation(deck) : null), [deck]);
   const total = deck ? deck.commanders.length + deck.rows.reduce((a, r) => a + r.n, 0) : 0;
 
   const start = async () => {
@@ -77,6 +77,7 @@ export function Home({ focus, onStart, onResume, onTitle }: { focus: 'play' | 'd
           {deck.offline && <p className="alert">Couldn't reach Scryfall, so only cards already saved on this computer are shown.{deck.missing.length > 0 && ` ${deck.missing.length} still need to download.`} <button className="btn" onClick={() => void load(cur)}>Try again</button></p>}
           {!deck.offline && deck.missing.length > 0 && <p className="alert">Not found: {deck.missing.join(', ')}. Check the spelling, then edit the list.</p>}
           {issues.map((i) => <p key={i.text} className={`issue ${i.level}`}>{i.text}</p>)}
+          {power && deck.commanders.length > 0 && <p className="bracket"><b>{power.n === 2 ? 'Bracket 1 or 2' : `At least Bracket ${power.n}, ${power.name}`}</b> {power.land.length ? `It has mass land denial: ${power.land.join(', ')}.` : power.changers.length ? `Game Changers: ${power.changers.join(', ')}.${power.fast.length ? ` Fast mana: ${power.fast.join(', ')}.` : ''}` : 'It has no Game Changers.'} <span className="dim">Two-card combos aren't checked, and could raise it.</span></p>}
           {auto && auto.byHand.length > 0 && <details className="byhand"><summary>{auto.full} of {auto.total} different cards play themselves. {auto.byHand.length} need a hand from you.</summary><p className="dim">When one of these comes up, the game stops, shows you the exact words, and lets you apply them.</p><ul>{auto.byHand.map((b) => <li key={b.name}><b>{b.name}</b> {b.text.join(' ')}</li>)}</ul></details>}
           <section className="cmdr"><div className="cmdcards">{deck.commanders.map((c) => <button key={c} className="cardbtn" onClick={() => openArt(getDef(c).name)}><CardImage def={c} size="large" /></button>)}{!deck.commanders.length && <div className="noc">No commander yet</div>}</div>
             <div><h3>Commander</h3>{legends.length > 0 ? <select aria-label="Commander" value={deck.commanders[0] ?? ''} onChange={(e) => change({ commanders: [getDef(e.target.value).name] })}>{!deck.commanders.length && <option value="">Choose one</option>}{legends.map((l) => <option key={l} value={l}>{getDef(l).name}</option>)}</select> : <p className="dim">This list has no card that can be a commander.</p>}<p className="dim">Click any card to choose a different printing.</p><Curve deck={deck} /></div></section>
