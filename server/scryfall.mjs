@@ -68,12 +68,18 @@ export function createScryfall({ dir = path.resolve('.card-cache'), fetchFn = fe
     const v = c ? await remember(c) : {}; await save(key(k), JSON.stringify({ at: now(), v })); return v.id ? v : null;
   }
 
+  /** The standard Magic card back, straight from Scryfall like every other image. */
+  const BACK = 'https://backs.scryfall.io/large/0/a/0aeebaf5-8c7d-4636-9e82-8c27447861f7.jpg';
+  async function cardBack() {
+    const file = path.join(dir, 'img', 'back.jpg'); try { return await readFile(file); } catch { /* not cached yet */ }
+    const res = await fetchFn(BACK, { headers: HEADERS }); if (!res.ok) return null; const buf = Buffer.from(await res.arrayBuffer()); await save(file, buf); return buf;
+  }
   const inflight = new Map();
   async function image(id, face, size) {
-    if (!UUID.test(id) || !['front', 'back'].includes(face) || !['normal', 'large'].includes(size)) return null; const file = path.join(dir, 'img', size, `${id}-${face}.jpg`);
+    if (!UUID.test(id) || !['front', 'back'].includes(face) || !['normal', 'large', 'art'].includes(size)) return null; const file = path.join(dir, 'img', size, `${id}-${face}.jpg`);
     try { return await readFile(file); } catch { /* not cached yet */ }
     if (!inflight.has(file)) inflight.set(file, (async () => {
-      const uris = await load(byId(id), true); const u = uris?.[face]?.[size]; if (!u || new URL(u).hostname !== 'cards.scryfall.io') return null;
+      const uris = await load(byId(id), true); const u = uris?.[face]?.[size === 'art' ? 'art_crop' : size]; if (!u || new URL(u).hostname !== 'cards.scryfall.io') return null;
       const res = await fetchFn(u, { headers: HEADERS }); if (!res.ok) return null; const buf = Buffer.from(await res.arrayBuffer()); await save(file, buf); return buf;
     })().finally(() => inflight.delete(file)));
     return inflight.get(file);
@@ -91,7 +97,8 @@ export function createScryfall({ dir = path.resolve('.card-cache'), fetchFn = fe
       }
       if (url.pathname === '/api/printings') return json(200, { cards: await printings(url.searchParams.get('name') ?? '') });
       if (url.pathname === '/api/token') { const g = (k) => url.searchParams.get(k) ?? ''; return json(200, { card: await token({ name: g('name'), p: g('p'), t: g('t'), colors: g('colors'), kw: g('kw') }) }); }
-      const m = url.pathname.match(/^\/img\/(normal|large)\/([^/]+)-(front|back)\.jpg$/);
+      if (url.pathname === '/img/back.jpg') { const buf = await cardBack(); res.writeHead(buf ? 200 : 404, buf ? { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=2592000' } : {}); res.end(buf ?? undefined); return true; }
+      const m = url.pathname.match(/^\/img\/(normal|large|art)\/([^/]+)-(front|back)\.jpg$/);
       if (m) { const buf = await image(m[2], m[3], m[1]); if (!buf) { res.writeHead(404); res.end(); return true; } res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=31536000, immutable' }); res.end(buf); return true; }
       if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/img/')) return json(404, { error: 'Not found' });
     } catch (err) { console.warn(`[scryfall] ${err.message}`); if (!res.headersSent) return json(502, { error: "Couldn't reach Scryfall." }); res.end(); return true; }

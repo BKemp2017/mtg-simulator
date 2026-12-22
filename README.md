@@ -48,6 +48,15 @@ Only devices on your Tailscale network can open it. Anyone on that network can a
 
 On the phone: tap a card to see it large with everything you can do. Hold a card to look closer when choosing. **Hint** and **Log** slide in from the side.
 
+## Main menu
+
+- **Continue** picks up your unfinished game.
+- **Quick play** starts right away with your last deck, mode and opponents.
+- **New game** lets you choose everything first.
+- **Decks** is for adding, editing and browsing decks.
+
+The background is your commander's art, from the last deck you played or your newest one. Until you've played or added a deck, it shows the Magic card back.
+
 ## Add your deck
 
 Choose **Add a deck** and paste a list, with your commander first. These all work:

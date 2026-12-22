@@ -2,26 +2,19 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Mode, RawCard, Skill } from '../engine/types.ts';
 import { define, getDef } from '../engine/cards.ts';
 import type { Deck } from '../engine/deck.ts';
-import { automation, canCommand, checkDeck, deckCards } from '../engine/deck.ts';
-import type { SeatSpec } from '../engine/game.ts';
-import { HORDE, HORDE_CARDS, hordeDeck } from '../engine/horde.ts';
+import { automation, canCommand, checkDeck } from '../engine/deck.ts';
 import type { Difficulty } from '../engine/horde.ts';
 import { CardImage } from './Card.tsx';
 import type { SavedDeck } from './data.ts';
-import { dropDeck, fetchCards, fetchPrecon, fetchPrecons, fetchPrintings, GOOD, loadDeck, pushDeck, savedDecks, storeDecks, syncDecks } from './data.ts';
+import { dropDeck, fetchPrecon, fetchPrecons, fetchPrintings, GOOD, loadDeck, pushDeck, savedDecks, storeDecks, syncDecks } from './data.ts';
 import type { Precon } from './data.ts';
 import { savedGame } from './resume.ts';
-import { COACHING, getCoaching, getPref, setPref } from './prefs.ts';
+import { COACHING, getCoaching, setPref } from './prefs.ts';
 import type { Coaching } from './prefs.ts';
-import kaalia from '../data/decks/kaalia.txt?raw';
-import green from '../data/decks/green.txt?raw';
-import red from '../data/decks/red.txt?raw';
-import white from '../data/decks/white.txt?raw';
+import { BUILTIN, buildGame, foeDeck, lastDeck, lastFoes, lastLevel, lastMode, setHero } from './start.ts';
 
-const BUILTIN: SavedDeck[] = [{ id: 'kaalia', name: 'Kaalia, demons and dragons', text: kaalia, builtin: true }, { id: 'green', name: 'Goreclaw, big green creatures', text: green, builtin: true }, { id: 'red', name: 'Krenko, goblin swarm', text: red, builtin: true }, { id: 'white', name: 'Lyra, angels', text: white, builtin: true }];
-const FOES = ['green', 'red', 'white'];
+import type { SeatSpec } from '../engine/game.ts';
 export interface Setup { mode: Mode; seats: SeatSpec[]; hordeSetup?: number; skill?: Skill }
-const getFoes = () => { try { return (localStorage.getItem('commander-trainer.foes') ?? '').split(','); } catch { return []; } };
 const MODES: { id: Mode; name: string; text: string }[] = [
   { id: 'goldfish', name: 'Goldfish', text: 'No opponent fights back. Learn your opening hands, mana and combos.' },
   { id: 'horde', name: 'Horde', text: 'A zombie army grows and attacks every turn. Survive until its deck runs out.' },
@@ -34,14 +27,14 @@ const LEVELS = {
 };
 const SECTIONS = ['Creature', 'Planeswalker', 'Instant', 'Sorcery', 'Artifact', 'Enchantment', 'Land'];
 
-export function Home({ onStart, onResume }: { onStart: (s: Setup) => void; onResume: () => void }) {
+export function Home({ focus, onStart, onResume, onTitle }: { focus: 'play' | 'decks'; onStart: (s: Setup) => void; onResume: () => void; onTitle: () => void }) {
   const [canResume] = useState(() => !!savedGame()); const [browse, setBrowse] = useState<number | 'mine' | null>(null);
-  const [decks, setDecks] = useState<SavedDeck[]>(() => [...savedDecks(), ...BUILTIN]); const [sel, setSel] = useState(decks[0].id); const [deck, setDeck] = useState<(Deck & { offline: boolean }) | null>(null); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
-  const [editing, setEditing] = useState<SavedDeck | null>(null); const [mode, setMode] = useState<Mode>('goldfish'); const [foes, setFoes0] = useState(() => { const v = getFoes(); return FOES.map((f, i) => v[i] || f); }); const setFoes = (f: string[]) => { setFoes0(f); setPref('foes', f.join(',')); }; const [diff, setDiff] = useState<Difficulty>(() => getPref('difficulty', ['easy', 'normal', 'hard'] as const, 'easy')); const [coach, setCoach] = useState<Coaching>(getCoaching); const [art, setArt] = useState<{ name: string; list: RawCard[] | null; err?: string } | null>(null); const run = useRef(0);
+  const [decks, setDecks] = useState<SavedDeck[]>(() => [...savedDecks(), ...BUILTIN]); const [sel, setSel0] = useState(() => lastDeck(decks).id); const setSel = (id: string) => { setSel0(id); setPref('deck', id); }; const [only, setOnly] = useState(focus === 'decks'); const [deck, setDeck] = useState<(Deck & { offline: boolean }) | null>(null); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
+  const [editing, setEditing] = useState<SavedDeck | null>(null); const [mode, setMode] = useState<Mode>(lastMode); const [foes, setFoes0] = useState(lastFoes); const setFoes = (f: string[]) => { setFoes0(f); setPref('foes', f.join(',')); }; const [diff, setDiff] = useState<Difficulty>(lastLevel); const [coach, setCoach] = useState<Coaching>(getCoaching); const [art, setArt] = useState<{ name: string; list: RawCard[] | null; err?: string } | null>(null); const run = useRef(0);
   const cur = decks.find((d) => d.id === sel) ?? decks[0];
-  const load = async (s: SavedDeck) => { const n = ++run.current; setBusy(true); setErr(''); try { const d = await loadDeck(s); if (n === run.current) setDeck(d); } catch { if (n === run.current) { setDeck(null); setErr("Couldn't load the cards. Make sure the app was started with npm start, then try again."); } } finally { if (n === run.current) setBusy(false); } };
+  const load = async (s: SavedDeck) => { const n = ++run.current; setBusy(true); setErr(''); try { const d = await loadDeck(s); if (n === run.current) { setDeck(d); if (!s.builtin && !s.precon) setHero(d); } } catch { if (n === run.current) { setDeck(null); setErr("Couldn't load the cards. Make sure the app was started with npm start, then try again."); } } finally { if (n === run.current) setBusy(false); } };
   useEffect(() => { syncDecks().then((l) => setDecks([...l, ...BUILTIN])).catch(() => { /* keep this browser's copy */ }); }, []);
-  const foeAt = (i: number) => decks.find((d) => d.id === foes[i]) ?? BUILTIN.find((d) => d.id === FOES[i])!;
+  const foeAt = (i: number) => foeDeck(decks, foes, i);
   const takePrecon = (s: SavedDeck) => { const l = decks.some((d) => d.id === s.id) ? decks : [s, ...decks]; setDecks(l); storeDecks(l); void pushDeck(s); if (browse === 'mine') setSel(s.id); else if (browse !== null) setFoes(foes.map((f, k) => (k === browse ? s.id : f))); setBrowse(null); };
   useEffect(() => { void load(cur); /* reload when the pick changes */ }, [sel]);
   const update = (s: SavedDeck) => { const l = decks.some((d) => d.id === s.id) ? decks.map((d) => (d.id === s.id ? s : d)) : [s, ...decks]; setDecks(l); storeDecks(l); void pushDeck(s); void load(s); };
@@ -54,11 +47,7 @@ export function Home({ onStart, onResume }: { onStart: (s: Setup) => void; onRes
   const start = async () => {
     if (!deck) return; setBusy(true); setErr('');
     try {
-      const seats: SeatSpec[] = [{ name: 'You', seat: 'human', commanders: deck.commanders, cards: deckCards(deck) }];
-      if (mode === 'goldfish') seats.push({ name: 'Practice target', seat: 'dummy', commanders: [], cards: [] });
-      if (mode === 'horde') { const { cards } = await fetchCards(HORDE_CARDS.map(([name]) => ({ name }))); seats.push({ name: 'The horde', seat: 'horde', commanders: [], cards: hordeDeck(cards.filter((c): c is RawCard => !!c), diff) }); }
-      if (mode === 'duel' || mode === 'pod') for (const i of mode === 'duel' ? [0] : [0, 1, 2]) { const s = foeAt(i); const d = await loadDeck(s); if (!d.commanders.length) throw new Error(`${s.name} has no commander.`); let name = getDef(d.commanders[0]).name.split(/[,/]/)[0].trim(); if (seats.some((x) => x.name === name)) name += ' 2'; while (seats.some((x) => x.name === name)) name = name.replace(/\d+$/, (n) => String(+n + 1)); seats.push({ name, seat: 'ai', commanders: d.commanders, cards: deckCards(d) }); }
-      onStart({ mode, seats, skill: diff, hordeSetup: mode === 'horde' ? HORDE[diff].setup : 0 });
+      setPref('deck', cur.id); onStart(await buildGame({ deck, mode, level: diff, decks, foes }));
     } catch (e) { setErr(e instanceof Error && e.message.includes('commander') ? e.message : "Couldn't load the opponent's cards. Check your internet connection and try again."); setBusy(false); }
   };
   const openArt = async (name: string) => { setArt({ name, list: null }); try { const list = await fetchPrintings(name); setArt((a) => (a?.name === name ? { name, list } : a)); } catch { setArt((a) => (a?.name === name ? { name, list: [], err: "Couldn't reach Scryfall for other versions." } : a)); } };
@@ -66,9 +55,9 @@ export function Home({ onStart, onResume }: { onStart: (s: Setup) => void; onRes
   const ready = !!deck && deck.commanders.length > 0 && total >= 40 && !busy;
 
   return (
-    <div className="home">
+    <div className={`home ${only ? 'decksonly' : ''}`}>
       <aside className="decks">
-        <h1>Commander trainer</h1>
+        <button className="btn quiet backbtn" onClick={onTitle}>‹ Main menu</button>
         <button className="btn main" onClick={() => setEditing({ id: newId(), name: '', text: '' })}>Add a deck</button>
         <button className="btn" onClick={() => setBrowse('mine')}>Browse precons</button>
         <h2>Your decks</h2>
@@ -81,7 +70,7 @@ export function Home({ onStart, onResume }: { onStart: (s: Setup) => void; onRes
 
       <main className="deckview">
         <header><div><h2 className="big">{cur.name}</h2><p className="dim">{deck ? `${total} cards` : busy ? 'Getting your cards…' : ''}{busy && deck ? ' · updating…' : ''}</p></div>
-          <div className="rowbtns"><button className="btn" onClick={() => setEditing({ ...own(cur) })}>Edit list</button>{!cur.builtin && <button className="btn quiet" onClick={() => { if (!confirm(`Delete “${cur.name}”?`)) return; const l = decks.filter((d) => d.id !== cur.id); setDecks(l); storeDecks(l); void dropDeck(cur.id); setSel(l[0].id); }}>Delete</button>}</div></header>
+          <div className="rowbtns">{only && <button className="btn main" onClick={() => setOnly(false)}>Play this deck</button>}<button className="btn" onClick={() => setEditing({ ...own(cur) })}>Edit list</button>{!cur.builtin && <button className="btn quiet" onClick={() => { if (!confirm(`Delete “${cur.name}”?`)) return; const l = decks.filter((d) => d.id !== cur.id); setDecks(l); storeDecks(l); void dropDeck(cur.id); setSel(l[0].id); }}>Delete</button>}</div></header>
         {err && <p className="alert" role="alert">{err}</p>}
         {busy && !deck && <p className="dim">The first load downloads each card from Scryfall and saves it on this computer. After that it's instant.</p>}
         {deck && <>
@@ -99,7 +88,7 @@ export function Home({ onStart, onResume }: { onStart: (s: Setup) => void; onRes
       <aside className="play">
         <h2>Play</h2>
         {canResume && <button className="btn main" onClick={onResume}>Resume your last game</button>}
-        <div role="radiogroup" aria-label="Game type">{MODES.map((m) => <button key={m.id} role="radio" aria-checked={mode === m.id} className={`mode ${mode === m.id ? 'on' : ''}`} onClick={() => setMode(m.id)}><b>{m.name}</b><span>{m.text}</span></button>)}</div>
+        <div role="radiogroup" aria-label="Game type">{MODES.map((m) => <button key={m.id} role="radio" aria-checked={mode === m.id} className={`mode ${mode === m.id ? 'on' : ''}`} onClick={() => { setMode(m.id); setPref('mode', m.id); }}><b>{m.name}</b><span>{m.text}</span></button>)}</div>
         {mode !== 'goldfish' && <label className="field">Difficulty<select value={diff} onChange={(e) => { setDiff(e.target.value as Difficulty); setPref('difficulty', e.target.value); }}>{(['easy', 'normal', 'hard'] as const).map((d) => <option key={d} value={d}>{LEVELS[mode === 'horde' ? 'horde' : 'ai'][d]}</option>)}</select></label>}
         <label className="field">Coaching<select value={coach} onChange={(e) => { setCoach(e.target.value as Coaching); setPref('coaching', e.target.value); }}>{COACHING.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
         {(mode === 'duel' || mode === 'pod') && (mode === 'duel' ? [0] : [0, 1, 2]).map((i) => <div key={i} className="field"><label htmlFor={`foe${i}`}>Opponent{mode === 'pod' ? ` ${i + 1}` : ''}</label><div className="foe"><select id={`foe${i}`} value={foeAt(i).id} onChange={(e) => setFoes(foes.map((f, k) => (k === i ? e.target.value : f)))}>{decks.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select><button className="btn" onClick={() => setBrowse(i)} aria-label={`Choose a precon for opponent ${i + 1}`}>Precons</button></div></div>)}
