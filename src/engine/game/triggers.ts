@@ -10,13 +10,13 @@ interface GameEvent {
   combat?: boolean;
 }
 
+/** Tells every card on the battlefield that something happened. Triggers wait until `pump` stacks them. */
 export function fireTriggers(game: Game, on: TriggerOn, event: GameEvent) {
   for (const player of game.players)
     for (const id of player.battlefield) {
       const card = game.cards[id];
       const triggers = faceOf(card).script.triggers;
-      for (let i = 0; i < triggers.length; i++) {
-        const trigger = triggers[i];
+      for (const trigger of triggers) {
         if (trigger.on === on && triggerApplies(game, card, trigger, event))
           queueTrigger(game, card, trigger, event);
       }
@@ -44,13 +44,9 @@ function triggerApplies(game: Game, card: Card, trigger: Trigger, event: GameEve
   }
   if (trigger.condition) {
     if ('mostLife' in trigger.condition) {
-      const d = event.def ? defenderPlayer(game, event.def) : -1;
-      const top = Math.max(
-        ...livingPlayers(game)
-          .filter((player) => player.seat !== 'horde')
-          .map((player) => player.life),
-      );
-      if (d < 0 || game.players[d].life < top) return false;
+      const rivals = livingPlayers(game).filter((player) => player.seat !== 'horde');
+      const mostLife = Math.max(...rivals.map((player) => player.life));
+      if (!event.def || game.players[defenderPlayer(game, event.def)].life < mostLife) return false;
     } else if (countMatching(game, trigger.condition.count, card.controller, card.id) < trigger.condition.min)
       return false;
   }
@@ -70,13 +66,14 @@ function queueTrigger(game: Game, card: Card, trigger: Trigger, event: GameEvent
   );
 }
 
+/** A fresh spell or ability, ready to go on the stack. */
 export function stackItem(
   game: Game,
   kind: 'spell' | 'ability',
   card: Card,
   effects: Effect[],
   text: string,
-  trig?: StackItem['cause'],
+  cause?: StackItem['cause'],
 ): StackItem {
   return {
     id: game.nextId++,
@@ -97,6 +94,6 @@ export function stackItem(
     lastTargets: [],
     firstTargets: [],
     lastKnown: null,
-    cause: trig,
+    cause,
   };
 }

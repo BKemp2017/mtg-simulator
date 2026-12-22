@@ -53,7 +53,7 @@ export async function loadDeck(saved: SavedDeck): Promise<Deck & { offline: bool
         }
       : raw;
     /* chosen art, but always today's rules text */ define(card);
-    return [{ e: entry, card }];
+    return [{ entry, card }];
   });
   let cmd =
     saved.commanders
@@ -62,7 +62,7 @@ export async function loadDeck(saved: SavedDeck): Promise<Deck & { offline: bool
   if (!cmd.length) cmd = guessCommander(xs, define);
   const rows = new Map<string, number>();
   for (const x of xs) {
-    const n = x.e.count - (cmd.includes(x.card.id) ? 1 : 0);
+    const n = x.entry.count - (cmd.includes(x.card.id) ? 1 : 0);
     if (n > 0) rows.set(x.card.id, (rows.get(x.card.id) ?? 0) + n);
   }
   return {

@@ -40,29 +40,29 @@ export type HandChange =
   | { change: 'destroy'; id: number }
   | { change: 'untapAll'; player: number };
 
-function describeHandChange(game: Game, change: HandChange, n: string): string {
+function describeHandChange(game: Game, change: HandChange, card: string): string {
   const who = 'player' in change ? game.players[change.player].name : '';
   switch (change.change) {
     case 'move':
-      return `${n} moved to ${change.to === 'battlefield' ? 'the battlefield' : change.to}`;
+      return `${card} moved to ${change.to === 'battlefield' ? 'the battlefield' : change.to}`;
     case 'destroy':
-      return `${n} put in the graveyard`;
+      return `${card} put in the graveyard`;
     case 'tap':
-      return `${n} ${game.cards[change.id].tapped ? 'tapped' : 'untapped'}`;
+      return `${card} ${game.cards[change.id].tapped ? 'tapped' : 'untapped'}`;
     case 'counter':
-      return `${n} ${change.amount > 0 ? 'gets' : 'loses'} a ${change.kind} counter`;
+      return `${card} ${change.amount > 0 ? 'gets' : 'loses'} a ${change.kind} counter`;
     case 'damage':
-      return `${change.amount} damage to ${n}`;
+      return `${change.amount} damage to ${card}`;
     case 'pump':
-      return `${n} gets +${change.power}/+${change.toughness} this turn`;
+      return `${card} gets +${change.power}/+${change.toughness} this turn`;
     case 'attach':
-      return change.to === null ? `${n} unattached` : `${n} attached to ${nameOf(game, change.to)}`;
+      return change.to === null ? `${card} unattached` : `${card} attached to ${nameOf(game, change.to)}`;
     case 'copy':
-      return `copied ${n}`;
+      return `copied ${card}`;
     case 'flip':
-      return `${n} turned over`;
+      return `${card} turned over`;
     case 'control':
-      return `${who} controls ${n}`;
+      return `${who} controls ${card}`;
     case 'playerCounter':
       return `${who} ${change.amount > 0 ? 'gets' : 'loses'} a ${change.kind} counter`;
     case 'life':
@@ -80,9 +80,9 @@ function describeHandChange(game: Game, change: HandChange, n: string): string {
     case 'mana':
       return `${who} gets one mana`;
     case 'commanderDamage':
-      return `${who} takes ${change.amount} commander damage from ${n}`;
+      return `${who} takes ${change.amount} commander damage from ${card}`;
     case 'discard':
-      return `${who} discards ${n}`;
+      return `${who} discards ${card}`;
     case 'untapAll':
       return `${who} untaps everything`;
   }
@@ -90,7 +90,7 @@ function describeHandChange(game: Game, change: HandChange, n: string): string {
 
 export function changeByHand(game: Game, change: HandChange) {
   game.version++;
-  const n = 'id' in change && game.cards[change.id] ? nameOf(game, change.id) : '';
+  const name = 'id' in change && game.cards[change.id] ? nameOf(game, change.id) : '';
   switch (change.change) {
     case 'move':
       move(game, change.id, change.to, {
@@ -163,8 +163,8 @@ export function changeByHand(game: Game, change: HandChange) {
       game.players[change.player].manaPool[change.color as 'C']++;
       break;
     case 'playerCounter': {
-      const c = game.players[change.player].counters;
-      c[change.kind] = Math.max(0, (c[change.kind] ?? 0) + change.amount);
+      const { counters } = game.players[change.player];
+      counters[change.kind] = Math.max(0, (counters[change.kind] ?? 0) + change.amount);
       break;
     }
     case 'commanderDamage':
@@ -185,7 +185,7 @@ export function changeByHand(game: Game, change: HandChange) {
     say(
       game,
       'player' in change ? change.player : (game.cards[(change as { id: number }).id]?.controller ?? 0),
-      `By hand: ${describeHandChange(game, change, n)
+      `By hand: ${describeHandChange(game, change, name)
         .replace(/^You's/, 'your')
         .replace(/^You (\w+?)s\b/, 'you $1')}.`,
     );

@@ -297,7 +297,7 @@ export function Home({
             ))}
             {power && deck.commanders.length > 0 && (
               <p className="bracket">
-                <b>{power.n === 2 ? 'Bracket 1 or 2' : `At least Bracket ${power.n}, ${power.name}`}</b>{' '}
+                <b>{power.number === 2 ? 'Bracket 1 or 2' : `At least Bracket ${power.number}, ${power.name}`}</b>{' '}
                 {power.land.length
                   ? `It has mass land denial: ${power.land.join(', ')}.`
                   : power.changers.length

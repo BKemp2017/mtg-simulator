@@ -36,15 +36,15 @@ const row = (def: string, extra: Partial<RawCard> = {}) => {
 const deck = (rows: never[]) => ({ name: 'T', commanders: [cmd], rows }) as never;
 describe('brackets', () => {
   const gc = (n: string) => row(card(n, 'Artifact', { cost: '{1}' }));
-  it('no Game Changers is 1 or 2', () => expect(bracketOf(deck([gc('Plain Rock')])).n).toBe(2));
+  it('no Game Changers is 1 or 2', () => expect(bracketOf(deck([gc('Plain Rock')])).number).toBe(2));
   it('up to three is 3', () =>
     expect(bracketOf(deck(['Rhystic Study', 'Farewell', 'The One Ring'].map(gc)))).toMatchObject({
-      n: 3,
+      number: 3,
       name: 'Clash',
     }));
   it('four, or any permanent fast mana, is 4', () => {
-    expect(bracketOf(deck(['Rhystic Study', 'Farewell', 'The One Ring', 'Gamble'].map(gc))).n).toBe(4);
-    expect(bracketOf(deck([gc('Mana Vault')])).n).toBe(4);
+    expect(bracketOf(deck(['Rhystic Study', 'Farewell', 'The One Ring', 'Gamble'].map(gc))).number).toBe(4);
+    expect(bracketOf(deck([gc('Mana Vault')])).number).toBe(4);
   });
   it('seven, four fast mana, or mass land denial is 5', () => {
     expect(
@@ -52,10 +52,10 @@ describe('brackets', () => {
         deck(
           ['Rhystic Study', 'Farewell', 'The One Ring', 'Gamble', 'Intuition', 'Humility', 'Entomb'].map(gc),
         ),
-      ).n,
+      ).number,
     ).toBe(5);
-    expect(bracketOf(deck(['Mana Vault', 'Chrome Mox', 'Mox Opal', 'Ancient Tomb'].map(gc))).n).toBe(5);
-    expect(bracketOf(deck([gc('Armageddon')])).n).toBe(5);
+    expect(bracketOf(deck(['Mana Vault', 'Chrome Mox', 'Mox Opal', 'Ancient Tomb'].map(gc))).number).toBe(5);
+    expect(bracketOf(deck([gc('Armageddon')])).number).toBe(5);
   });
   it("Scryfall's live flag beats the built-in list", () => {
     expect(

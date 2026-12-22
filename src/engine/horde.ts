@@ -1,3 +1,4 @@
+// The zombie horde: its deck, and how big it is at each difficulty.
 import type { RawCard, TokenSpec } from './types.ts';
 import { define, defineToken } from './cards.ts';
 
@@ -11,7 +12,7 @@ export const ZOMBIE: TokenSpec = {
   keywords: [],
 };
 /** Real cards the horde mixes in with its tokens. */
-export const HORDE_CARDS: [string, number][] = [
+export const HORDE_CARDS: [name: string, copies: number][] = [
   ['Undead Warchief', 1],
   ['Lord of the Accursed', 1],
   ['Infectious Horror', 2],
@@ -32,23 +33,25 @@ export const HORDE_CARDS: [string, number][] = [
   ['Noxious Ghoul', 1],
 ];
 export type Difficulty = 'easy' | 'normal' | 'hard';
+/** `setup` is how many turns you get before it attacks. */
 export const HORDE = {
   easy: { size: 40, setup: 5 },
   normal: { size: 60, setup: 4 },
   hard: { size: 80, setup: 3 },
 } as const;
-export function hordeDeck(cards: RawCard[], diff: Difficulty): string[] {
-  const { size } = HORDE[diff];
-  const tok = defineToken(ZOMBIE).id;
+/** About a third real cards, and the rest zombie tokens. */
+export function hordeDeck(cards: RawCard[], difficulty: Difficulty): string[] {
+  const { size } = HORDE[difficulty];
+  const zombie = defineToken(ZOMBIE).id;
   const pool: string[] = [];
-  for (const [n, k] of HORDE_CARDS) {
-    const raw = cards.find((rawCard) => rawCard.name === n);
-    if (raw) for (let i = 0; i < k; i++) pool.push(define(raw).id);
+  for (const [name, copies] of HORDE_CARDS) {
+    const raw = cards.find((card) => card.name === name);
+    if (raw) for (let i = 0; i < copies; i++) pool.push(define(raw).id);
   }
   for (let i = pool.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [pool[i], pool[j]] = [pool[j], pool[i]];
   }
   const spells = pool.slice(0, Math.round(size * 0.35));
-  return [...spells, ...Array.from({ length: size - spells.length }, () => tok)];
+  return [...spells, ...Array.from({ length: size - spells.length }, () => zombie)];
 }
