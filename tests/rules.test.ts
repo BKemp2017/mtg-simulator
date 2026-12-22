@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { activate, answer, canCast, cast, costOf, declareAttack, declareBlocks, make, move, newGame, next, playLand, pump, waiting } from '../src/engine/game.ts';
+import { activate, answer, canCast, cast, costOf, declareAttack, declareBlocks, make, manual, move, newGame, next, playLand, pump, waiting } from '../src/engine/game.ts';
 import { autoAct } from '../src/engine/ai.ts';
+import { TOKEN_TEXT } from '../src/engine/parse.ts';
 import { faceOf, stats } from '../src/engine/state.ts';
 import { planMana } from '../src/engine/mana.ts';
 import { simulate } from '../src/engine/sim.ts';
@@ -75,5 +76,15 @@ describe('the stack and card text', () => {
 describe('look-ahead', () => {
   it('sees that removing a blocker wins, and never changes the real game', () => {
     const g = game(); lands(g, 3); hand(g, bear); const before = JSON.stringify(g); let last; for (const r of simulate(g, 0, { games: 5, turns: 1 })) last = r; expect(last!.rows[0].label).toContain('Cast'); expect(JSON.stringify(g)).toBe(before);
+  });
+});
+
+describe('tokens and tutors', () => {
+  it('a Treasure pays for a spell and is used up', () => { const g = game(); manual(g, { m: 'token', p: 0, n: 2, tok: { name: 'Treasure', colors: [], types: ['Artifact'], subs: ['Treasure'], kw: [], text: TOKEN_TEXT.Treasure } }); const b = hand(g, bear); expect(cast(g, 0, b.id).ok).toBe(true); expect(b.zone).toBe('battlefield'); expect(g.players[0].battlefield).toEqual([b.id]); });
+  it('discard, search, take the card, shuffle', () => {
+    const g = game(); lands(g, 2); const want = make(g, bear, 0, 'library'); g.players[0].library.unshift(want.id); const junk = hand(g, filler); hand(g, filler); const n = g.players[0].shuffles;
+    const s = hand(g, card('Gamble-ish', 'Sorcery', { cost: '{1}{R}', text: 'As an additional cost to cast this spell, discard a card.\nSearch your library for a card, put it into your hand, then shuffle.' }));
+    cast(g, 0, s.id); answer(g, { targets: [{ t: 'card', id: junk.id }] }); expect(g.pending?.op).toBe('search'); answer(g, { targets: [{ t: 'card', id: want.id }] });
+    expect([junk.zone, want.zone, g.players[0].shuffles]).toEqual(['graveyard', 'hand', n + 1]);
   });
 });

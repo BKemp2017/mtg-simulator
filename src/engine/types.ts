@@ -119,6 +119,8 @@ export interface Player {
   library: number[]; hand: number[]; battlefield: number[]; graveyard: number[]; exile: number[]; command: number[];
   pool: Pool; lands: number; extraLands: number; cast: Record<number, number>; cmdDmg: Record<number, number>;
   identity: string[]; mulligans: number; drewEmpty: boolean; dealt: number;
+  /** Counts shuffles, so the table knows when to animate one. */
+  shuffles: number;
 }
 
 export interface StackItem {

@@ -13,6 +13,8 @@ const emptyPool = (): Pool => ({ W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 });
 export function rand(g: Game): number { g.rng = (g.rng + 0x6d2b79f5) | 0; let t = Math.imul(g.rng ^ (g.rng >>> 15), 1 | g.rng); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
 export function shuffle(g: Game, a: number[]) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rand(g) * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } }
 
+export function shuffleLibrary(g: Game, P: Player) { shuffle(g, P.library); P.shuffles++; }
+
 export function say(g: Game, p: number, text: string, card?: number, teach?: string) {
   if (g.quiet) return; g.log.push({ n: ++g.logN, turn: g.turn, p, text, card, teach }); if (g.log.length > 400) g.log.splice(0, 100);
 }
@@ -26,7 +28,7 @@ export function newGame(o: { mode: Mode; seats: SeatSpec[]; seed?: number; horde
   };
   o.seats.forEach((s, i) => {
     const identity = [...new Set(s.commanders.flatMap((d) => getDef(d).identity))];
-    const p: Player = { id: i, name: s.name, seat: s.seat, life: s.seat === 'horde' ? 0 : 40, lost: false, library: [], hand: [], battlefield: [], graveyard: [], exile: [], command: [], pool: emptyPool(), lands: 0, extraLands: 0, cast: {}, cmdDmg: {}, identity, mulligans: 0, drewEmpty: false, dealt: 0 };
+    const p: Player = { id: i, name: s.name, seat: s.seat, life: s.seat === 'horde' ? 0 : 40, lost: false, library: [], hand: [], battlefield: [], graveyard: [], exile: [], command: [], pool: emptyPool(), lands: 0, extraLands: 0, cast: {}, cmdDmg: {}, identity, mulligans: 0, drewEmpty: false, dealt: 0, shuffles: 0 };
     g.players.push(p);
     for (const d of s.cards) p.library.push(make(g, d, i, 'library').id);
     for (const d of s.commanders) { const c = make(g, d, i, 'command'); c.commander = true; p.command.push(c.id); p.cast[c.id] = 0; }
@@ -286,7 +288,7 @@ export function declareBlocks(g: Game, p: number, bs: { blocker: number; attacke
 export function answer(g: Game, a: Answer) {
   const q = g.pending; if (!q) return; g.pending = null;
   if (q.kind === 'mulligan') { const P = g.players[q.player]; if (a.yes) { g.asked.push(q.player); if (P.mulligans > 1) ask(g, { player: P.id, kind: 'bottom', title: `Put ${P.mulligans - 1} card${P.mulligans > 2 ? 's' : ''} on the bottom of your library`, text: 'The first mulligan is free in Commander. After that, each one costs you a card.', options: P.hand.map((id) => ({ t: 'card', id })), min: P.mulligans - 1, max: P.mulligans - 1, intent: 'lose' }); }
-    else { P.mulligans++; for (const id of P.hand) g.cards[id].zone = 'library'; P.library.push(...P.hand); P.hand = []; shuffle(g, P.library); for (let k = 0; k < 7; k++) P.hand.push(draw1(g, P)!); say(g, P.id, 'takes a mulligan.'); } pump(g); return; }
+    else { P.mulligans++; for (const id of P.hand) g.cards[id].zone = 'library'; P.library.push(...P.hand); P.hand = []; shuffleLibrary(g, P); for (let k = 0; k < 7; k++) P.hand.push(draw1(g, P)!); say(g, P.id, 'takes a mulligan.'); } pump(g); return; }
   if (q.kind === 'bottom') { for (const t of a.targets ?? []) move(g, t.id, 'library', { bottom: true }); pump(g); return; }
   if (q.op === 'cleanup') { for (const t of a.targets ?? []) discard(g, q.player, t.id); pump(g); return; }
   if (q.kind === 'respond') { const top = g.stack.at(-1); if (top) top.asked.push(q.player); else g.asked.push(q.player); pump(g); return; }
@@ -365,7 +367,7 @@ function exec(g: Game, it: StackItem, i: number): boolean {
     case 'search': {
       const o = P.library.filter((id) => matches(g, g.cards[id], e.f, P.id));
       if (!ans && o.length) { ask(g, { player: P.id, kind: 'cards', title: `Search your library: choose ${e.n > 1 ? `up to ${e.n}` : 'a card'}`, text: it.text, source: it.card, options: cardsT(uniq(g, o, e.n)), min: 0, max: Math.min(e.n, o.length), intent: 'keep', op: 'search' }); return false; }
-      const got = ans?.targets ?? []; for (const t of got) if (e.dest !== 'top') move(g, t.id, e.dest, { tapped: e.tapped, ctrl: P.id }); shuffle(g, P.library); if (e.dest === 'top') for (const t of got) move(g, t.id, 'library');
+      const got = ans?.targets ?? []; for (const t of got) if (e.dest !== 'top') move(g, t.id, e.dest, { tapped: e.tapped, ctrl: P.id }); shuffleLibrary(g, P); if (e.dest === 'top') for (const t of got) move(g, t.id, 'library');
       say(g, P.id, got.length && e.dest === 'battlefield' ? `searches for ${got.map((t) => nameOf(g, t.id)).join(', ')} and shuffles.` : 'searches their library and shuffles.'); return true;
     }
     case 'fromHand': {
@@ -574,13 +576,13 @@ function finish(g: Game, it: StackItem, fizzled: boolean) {
 export type Manual =
   | { m: 'move'; id: number; to: Zone; bottom?: boolean; ctrl?: number; tapped?: boolean } | { m: 'tap'; id: number } | { m: 'counter'; id: number; kind: string; n: number } | { m: 'damage'; id: number; n: number }
   | { m: 'pump'; id: number; p: number; t: number } | { m: 'attach'; id: number; to: number | null } | { m: 'copy'; id: number } | { m: 'flip'; id: number } | { m: 'control'; id: number; p: number } | { m: 'life'; p: number; n: number } | { m: 'setlife'; p: number; n: number }
-  | { m: 'draw'; p: number; n: number } | { m: 'mill'; p: number; n: number } | { m: 'shuffle'; p: number } | { m: 'token'; p: number; tok: TokenSpec } | { m: 'mana'; p: number; c: string } | { m: 'cmd'; p: number; id: number; n: number } | { m: 'discard'; p: number; id: number } | { m: 'destroy'; id: number } | { m: 'untapAll'; p: number };
+  | { m: 'draw'; p: number; n: number } | { m: 'mill'; p: number; n: number } | { m: 'shuffle'; p: number } | { m: 'token'; p: number; tok: TokenSpec; n?: number } | { m: 'mana'; p: number; c: string } | { m: 'cmd'; p: number; id: number; n: number } | { m: 'discard'; p: number; id: number } | { m: 'destroy'; id: number } | { m: 'untapAll'; p: number };
 function handText(g: Game, a: Manual, n: string): string {
   const who = 'p' in a ? g.players[a.p].name : '';
   switch (a.m) {
     case 'move': return `${n} moved to ${a.to === 'battlefield' ? 'the battlefield' : a.to}`; case 'destroy': return `${n} put in the graveyard`; case 'tap': return `${n} ${g.cards[a.id].tapped ? 'tapped' : 'untapped'}`;
     case 'counter': return `${n} ${a.n > 0 ? 'gets' : 'loses'} a ${a.kind} counter`; case 'damage': return `${a.n} damage to ${n}`; case 'pump': return `${n} gets +${a.p}/+${a.t} this turn`; case 'attach': return a.to === null ? `${n} unattached` : `${n} attached to ${nameOf(g, a.to)}`; case 'copy': return `copied ${n}`; case 'flip': return `${n} turned over`; case 'control': return `${who} controls ${n}`;
-    case 'life': return `${who} ${a.n < 0 ? 'loses' : 'gains'} ${Math.abs(a.n)} life`; case 'setlife': return `${who} set to ${a.n} life`; case 'draw': return `${who} draws ${a.n}`; case 'mill': return `${who} mills ${a.n}`; case 'shuffle': return `${who}'s library shuffled`; case 'token': return `${who} gets a ${a.tok.p}/${a.tok.t} ${a.tok.name}`; case 'mana': return `${who} gets one mana`; case 'cmd': return `${who} takes ${a.n} commander damage from ${n}`; case 'discard': return `${who} discards ${n}`; case 'untapAll': return `${who} untaps everything`;
+    case 'life': return `${who} ${a.n < 0 ? 'loses' : 'gains'} ${Math.abs(a.n)} life`; case 'setlife': return `${who} set to ${a.n} life`; case 'draw': return `${who} draws ${a.n}`; case 'mill': return `${who} mills ${a.n}`; case 'shuffle': return `${who}'s library shuffled`; case 'token': return `${who} gets ${(a.n ?? 1) > 1 ? a.n : 'a'} ${a.tok.p !== undefined ? `${a.tok.p}/${a.tok.t} ` : ''}${a.tok.name} token${(a.n ?? 1) > 1 ? 's' : ''}`; case 'mana': return `${who} gets one mana`; case 'cmd': return `${who} takes ${a.n} commander damage from ${n}`; case 'discard': return `${who} discards ${n}`; case 'untapAll': return `${who} untaps everything`;
   }
 }
 export function manual(g: Game, a: Manual) {
@@ -591,9 +593,9 @@ export function manual(g: Game, a: Manual) {
     case 'pump': g.cards[a.id].tp += a.p; g.cards[a.id].tt += a.t; break; case 'attach': g.cards[a.id].attached = a.to; break; case 'flip': { const c = g.cards[a.id]; c.face = c.face ? 0 : getDef(c.def).faces.length > 1 ? 1 : 0; break; }
     case 'copy': { const c = g.cards[a.id]; const k = make(g, c.def, c.ctrl, 'gone'); k.token = true; k.zone = 'stack'; k.face = c.face; move(g, k.id, 'battlefield', { ctrl: c.ctrl, face: c.face }); break; }
     case 'control': { const c = g.cards[a.id]; pluck(g, c); c.ctrl = a.p; g.players[a.p].battlefield.push(c.id); break; } case 'life': g.players[a.p].life += a.n; break; case 'setlife': g.players[a.p].life = a.n; break;
-    case 'draw': drawCards(g, a.p, a.n); break; case 'mill': mill(g, g.players[a.p], a.n); break; case 'shuffle': shuffle(g, g.players[a.p].library); break; case 'token': token(g, a.p, a.tok); break; case 'mana': g.players[a.p].pool[a.c as 'C']++; break;
+    case 'draw': drawCards(g, a.p, a.n); break; case 'mill': mill(g, g.players[a.p], a.n); break; case 'shuffle': shuffleLibrary(g, g.players[a.p]); break; case 'token': for (let i = 0; i < (a.n ?? 1); i++) token(g, a.p, a.tok); break; case 'mana': g.players[a.p].pool[a.c as 'C']++; break;
     case 'cmd': g.players[a.p].cmdDmg[a.id] = Math.max(0, (g.players[a.p].cmdDmg[a.id] ?? 0) + a.n); break; case 'discard': discard(g, a.p, a.id); break; case 'untapAll': for (const id of g.players[a.p].battlefield) g.cards[id].tapped = false; break;
   }
-  g.v++; say(g, 'p' in a ? a.p : g.cards[(a as { id: number }).id]?.ctrl ?? 0, `By hand: ${handText(g, a, n)}.`); if (!g.pending) pump(g);
+  g.v++; if (a.m !== 'draw' && a.m !== 'mill') say(g, 'p' in a ? a.p : g.cards[(a as { id: number }).id]?.ctrl ?? 0, `By hand: ${handText(g, a, n).replace(/^You's/, 'your').replace(/^You (\w+?)s\b/, 'you $1')}.`); if (!g.pending) pump(g);
 }
 export type { Filter };

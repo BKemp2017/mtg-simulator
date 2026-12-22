@@ -46,6 +46,7 @@ That covers TCGplayer Mass Entry and exports from Moxfield, Archidekt and Arena.
 
 - **Click or drag** a card to play it. Cards you can play right now have a teal outline. Clicking one you can't play tells you why.
 - **Right-click** any card for its abilities, tapping for mana, and changes by hand.
+- **Life, library and tokens** sit next to your life total: `+` and `−`, Shuffle, Draw, + Treasure, and Tokens. Click the deck to look through it and take a card. Most cards do all of this for you.
 - **Hint** (or `H`) gives a nudge first, then the play and the reason. **Test it** plays out quick games from your position and compares your options.
 - **Undo** (or `Ctrl+Z`) goes back up to 60 decisions.
 - **Space** presses the main button.
