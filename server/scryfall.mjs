@@ -1,324 +1,308 @@
 // A tiny local proxy in front of Scryfall. It adds the headers Scryfall asks for, stays under
 // their rate limits, and keeps every card and image on disk so each one is downloaded once.
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { DAY, readIfExists, readValue, saveFile, saveValue } from './files.mjs';
+import { pathOf, readBody, sendImage, sendJson } from './http.mjs';
 
 const API = 'https://api.scryfall.com';
 const HEADERS = {
   'User-Agent': 'mtg-simulator/0.1 (personal Commander trainer; github.com/BKemp2017/mtg-simulator)',
   Accept: 'application/json;q=0.9,*/*;q=0.8',
 };
-const DAY = 86400e3;
+/** The standard Magic card back, straight from Scryfall like every other image. */
+const CARD_BACK = 'https://backs.scryfall.io/large/0/a/0aeebaf5-8c7d-4636-9e82-8c27447861f7.jpg';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+const CARDS_PER_REQUEST = 75; // Scryfall's limit
+const MOST_TYPOS = 15; // fuzzy lookups go one at a time, so a very wrong list would take forever
+const MOST_PRINTINGS = 60;
+const LONGEST_LIST = 200_000;
+const MOST_ENTRIES = 400;
 
 export function createScryfall({
   dir = path.resolve('.card-cache'),
   fetchFn = fetch,
+  /** Milliseconds between API calls. Scryfall allows 2 per second. */
   gap = 550,
   maxAge = 2 * DAY,
   now = Date.now,
 } = {}) {
-  let chain = Promise.resolve();
-  let last = 0;
-  /** One API call at a time, spaced out: Scryfall allows 2 per second on these endpoints. */
-  const api = (url, init = {}) =>
-    (chain = chain
-      .catch(() => {})
-      .then(async () => {
-        for (let tryN = 0; ; tryN++) {
-          const wait = last + gap - Date.now();
-          if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-          last = Date.now();
-          const res = await fetchFn(API + url, { ...init, headers: { ...HEADERS, ...init.headers } });
-          if (res.status === 429 && tryN < 2) {
-            await new Promise((r) => setTimeout(r, gap ? 30000 : 0));
-            continue;
-          }
-          return res;
-        }
-      }));
-  const save = async (file, data) => {
-    await mkdir(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}`;
-    await writeFile(tmp, data);
-    await rename(tmp, file);
-  };
-  const load = async (file, stale = false) => {
-    try {
-      const j = JSON.parse(await readFile(file, 'utf8'));
-      return stale || now() - j.at < maxAge ? j.v : null;
-    } catch {
-      return null;
-    }
-  };
-  const key = (k) => path.join(dir, 'cards', `${createHash('sha1').update(k).digest('hex')}.json`);
-  const byId = (id) => path.join(dir, 'ids', `${id}.json`);
+  const callApi = createQueue({ fetchFn, gap });
 
-  const slim = (c) => ({
-    id: c.id,
-    oracle_id: c.oracle_id,
-    name: c.name,
-    layout: c.layout,
-    cmc: c.cmc,
-    mana_cost: c.mana_cost,
-    type_line: c.type_line,
-    oracle_text: c.oracle_text,
-    power: c.power,
-    toughness: c.toughness,
-    loyalty: c.loyalty,
-    colors: c.colors,
-    color_identity: c.color_identity,
-    keywords: c.keywords,
-    legalities: { commander: c.legalities?.commander },
-    game_changer: c.game_changer,
-    set: c.set,
-    collector_number: c.collector_number,
-    artist: c.artist,
-    scryfall_uri: c.scryfall_uri,
-    hasBackImage: !!c.card_faces?.[1]?.image_uris,
-    card_faces: c.card_faces?.map((f) => ({
-      name: f.name,
-      mana_cost: f.mana_cost,
-      type_line: f.type_line,
-      oracle_text: f.oracle_text,
-      power: f.power,
-      toughness: f.toughness,
-      loyalty: f.loyalty,
-      colors: f.colors,
-    })),
-  });
-  const remember = async (c) => {
-    await save(
-      byId(c.id),
-      JSON.stringify({
-        at: now(),
-        v: { front: c.image_uris ?? c.card_faces?.[0]?.image_uris, back: c.card_faces?.[1]?.image_uris },
-      }),
-    );
-    return slim(c);
+  // ---- What's on disk ----
+  const cardFile = (key) =>
+    path.join(dir, 'cards', `${createHash('sha1').update(key).digest('hex')}.json`);
+  const imageLinksFile = (id) => path.join(dir, 'ids', `${id}.json`);
+
+  /** Null if it was never saved, or is too old. */
+  const load = async (file, { evenIfOld = false } = {}) => {
+    const saved = await readValue(file);
+    return saved && (evenIfOld || now() - saved.savedAt < maxAge) ? saved.value : null;
+  };
+  /** Saves where the card's images are, and returns the parts of the card the game uses. */
+  const remember = async (card) => {
+    const [front, back] = card.card_faces ?? [];
+    const links = { front: card.image_uris ?? front?.image_uris, back: back?.image_uris };
+    await saveValue(imageLinksFile(card.id), links, now());
+    return trimCard(card);
   };
 
-  /** entries: [{name,set?,num?}] -> {cards: (card|null)[], offline} in the same order. */
-  async function cards(entries) {
-    const out = new Array(entries.length).fill(null);
-    const todo = [];
-    let failed = false;
-    const k = (e) => `${e.name.toLowerCase()}|${e.set ?? ''}|${e.num ?? ''}`;
-    await Promise.all(
-      entries.map(async (e, i) => {
-        const v = await load(key(k(e)));
-        if (v) out[i] = v;
-        else todo.push(i);
-      }),
+  // ---- Cards by name ----
+
+  /** entries: [{name, set?, num?}]. Gives {cards: (card or null)[], offline} in the same order. */
+  async function getCards(entries) {
+    const files = entries.map(({ name, set = '', num = '' }) =>
+      cardFile(`${name.toLowerCase()}|${set}|${num}`),
     );
-    const got = async (i, c) => {
-      out[i] = await remember(c);
-      await save(key(k(entries[i])), JSON.stringify({ at: now(), v: out[i] }));
+    const cards = await Promise.all(files.map((file) => load(file)));
+    const missing = cards.flatMap((card, i) => (card ? [] : [i]));
+    const found = async (i, card) => {
+      cards[i] = await remember(card);
+      await saveValue(files[i], cards[i], now());
     };
-    const collection = async (idx, toId) => {
-      const missing = [];
-      for (let a = 0; a < idx.length; a += 75) {
-        const part = idx.slice(a, a + 75);
-        const res = await api('/cards/collection', {
+
+    /** Looks up entries by their position in the list. Gives back the ones it couldn't find. */
+    const lookUp = async (positions, { matchSet }) => {
+      const notFound = [];
+      for (let start = 0; start < positions.length; start += CARDS_PER_REQUEST) {
+        const batch = positions.slice(start, start + CARDS_PER_REQUEST);
+        const identifiers = batch.map((i) => ({
+          name: frontName(entries[i].name),
+          ...(matchSet && { set: entries[i].set }),
+        }));
+        const response = await callApi('/cards/collection', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ identifiers: part.map((i) => toId(entries[i])) }),
+          body: JSON.stringify({ identifiers }),
         });
-        if (!res.ok) throw new Error(`Scryfall answered ${res.status}`);
-        const data = (await res.json()).data ?? [];
-        for (const i of part) {
-          const e = entries[i],
-            n = e.name.toLowerCase().split(' // ')[0];
-          const c = data.find(
-            (x) =>
-              (!e.set || !toId(e).set || x.set === e.set) &&
-              (x.name.toLowerCase() === e.name.toLowerCase() ||
-                x.name.toLowerCase().split(' // ')[0] === n ||
-                x.card_faces?.some((f) => f.name.toLowerCase() === n)),
-          );
-          if (c) await got(i, c);
-          else missing.push(i);
+        if (!response.ok) throw new Error(`Scryfall answered ${response.status}`);
+        const { data = [] } = await response.json();
+        for (const i of batch) {
+          const { name, set } = entries[i];
+          const card = data.find((card) => (!matchSet || card.set === set) && hasName(card, name));
+          if (card) await found(i, card);
+          else notFound.push(i);
         }
       }
-      return missing;
+      return notFound;
     };
+
+    let offline = false;
     try {
-      if (todo.length) {
-        // Ask for the exact printing first, then any printing, then a fuzzy match for typos.
-        const exact = todo.filter((i) => entries[i].set),
-          rest = todo.filter((i) => !entries[i].set);
-        if (exact.length)
-          rest.push(...(await collection(exact, (e) => ({ name: e.name.split(' // ')[0], set: e.set }))));
-        const lost = await collection(rest, (e) => ({ name: e.name.split(' // ')[0] }));
-        for (const i of lost.slice(0, 15)) {
-          const res = await api(`/cards/named?fuzzy=${encodeURIComponent(entries[i].name)}`);
-          if (res.ok) await got(i, await res.json());
-        }
+      // Ask for the exact printing first, then any printing, then a fuzzy match for typos.
+      const withSet = missing.filter((i) => entries[i].set);
+      const withoutSet = missing.filter((i) => !entries[i].set);
+      const wrongSet = await lookUp(withSet, { matchSet: true });
+      const unknown = await lookUp([...withoutSet, ...wrongSet], { matchSet: false });
+      for (const i of unknown.slice(0, MOST_TYPOS)) {
+        const response = await callApi(`/cards/named?fuzzy=${encodeURIComponent(entries[i].name)}`);
+        if (response.ok) await found(i, await response.json());
       }
-    } catch (err) {
-      failed = true;
-      console.warn(`[scryfall] ${err.message}`);
-      for (const i of todo) if (!out[i]) out[i] = await load(key(k(entries[i])), true);
+    } catch (error) {
+      offline = true;
+      console.warn(`[scryfall] ${error.message}`);
+      for (const i of missing) cards[i] ??= await load(files[i], { evenIfOld: true });
     }
-    return { cards: out, offline: failed };
+    return { cards, offline };
   }
 
-  async function printings(name) {
-    const file = key(`prints|${name.toLowerCase()}`);
-    const had = await load(file);
-    if (had) return had;
-    const res = await api(
-      `/cards/search?unique=art&order=released&q=${encodeURIComponent(`!"${name.replace(/"/g, '')}" game:paper`)}`,
+  /** Null if nothing matches. */
+  async function search(query, options) {
+    const response = await callApi(
+      `/cards/search?unique=art&order=released${options}&q=${encodeURIComponent(query)}`,
     );
-    if (!res.ok) {
-      if (res.status === 404) return [];
-      throw new Error(`Scryfall answered ${res.status}`);
-    }
-    const list = [];
-    for (const c of (await res.json()).data.slice(0, 60)) list.push(await remember(c));
-    await save(file, JSON.stringify({ at: now(), v: list }));
-    return list;
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error(`Scryfall answered ${response.status}`);
+    return (await response.json()).data;
   }
 
-  /** Finds the real token card that matches, e.g. a 2/2 black Zombie. */
-  async function token(q) {
-    const k = `token|${q.name}|${q.p}|${q.t}|${q.colors}|${q.kw}`;
-    const had = await load(key(k));
-    if (had) return had.id ? had : null;
-    const parts = ['is:token', `!"${q.name.replace(/"/g, '')}"`];
-    if (q.p !== '')
-      parts.push(
-        `pow=${Number(q.p)}`,
-        `tou=${Number(q.t)}`,
-        q.colors ? `c=${q.colors.replace(/[^WUBRG]/g, '')}` : 'c=c',
-      );
-    for (const w of q.kw ? q.kw.split(',') : []) parts.push(`keyword:"${w.replace(/[^a-z ]/g, '')}"`);
-    let c = null;
-    const res = await api(
-      `/cards/search?unique=art&order=released&include_extras=true&q=${encodeURIComponent(parts.join(' '))}`,
-    );
-    if (res.ok) {
-      const d = (await res.json()).data;
-      c = (q.kw ? d[0] : (d.find((x) => !(x.oracle_text ?? x.card_faces?.[0]?.oracle_text)) ?? d[0])) ?? null;
-    } else if (res.status !== 404) return null;
-    const v = c ? await remember(c) : {};
-    await save(key(k), JSON.stringify({ at: now(), v }));
-    return v.id ? v : null;
+  async function getPrintings(name) {
+    const file = cardFile(`prints|${name.toLowerCase()}`);
+    const saved = await load(file);
+    if (saved) return saved;
+    const found = await search(`${exactName(name)} game:paper`, '');
+    if (!found) return [];
+    const printings = [];
+    for (const card of found.slice(0, MOST_PRINTINGS)) printings.push(await remember(card));
+    await saveValue(file, printings, now());
+    return printings;
   }
 
-  /** The standard Magic card back, straight from Scryfall like every other image. */
-  const BACK = 'https://backs.scryfall.io/large/0/a/0aeebaf5-8c7d-4636-9e82-8c27447861f7.jpg';
-  async function cardBack() {
-    const file = path.join(dir, 'img', 'back.jpg');
-    try {
-      return await readFile(file);
-    } catch {
-      /* not cached yet */
+  /** Finds the real token card that matches, such as a 2/2 black Zombie. Null if there isn't one. */
+  async function getToken({ name, power, toughness, colors, keywords }) {
+    const file = cardFile(`token|${name}|${power}|${toughness}|${colors}|${keywords}`);
+    const saved = await load(file);
+    if (saved) return saved.id ? saved : null;
+
+    const query = ['is:token', exactName(name)];
+    if (power !== '') {
+      const onlyColors = colors.replace(/[^WUBRG]/g, '');
+      query.push(`pow=${Number(power)}`, `tou=${Number(toughness)}`, `c=${onlyColors || 'c'}`);
     }
-    const res = await fetchFn(BACK, { headers: HEADERS });
-    if (!res.ok) return null;
-    const buf = Buffer.from(await res.arrayBuffer());
-    await save(file, buf);
-    return buf;
+    for (const keyword of keywords.split(',').filter(Boolean))
+      query.push(`keyword:"${keyword.replace(/[^a-z ]/g, '')}"`);
+    const found = (await search(query.join(' '), '&include_extras=true')) ?? [];
+
+    // A plain token shouldn't use art for one that has abilities.
+    const isPlain = (card) => !(card.oracle_text ?? card.card_faces?.[0]?.oracle_text);
+    const match = keywords ? found[0] : (found.find(isPlain) ?? found[0]);
+    const token = match ? await remember(match) : null;
+    await saveValue(file, token ?? {}, now()); // also remembers that there's nothing to find
+    return token;
   }
-  const inflight = new Map();
-  async function image(id, face, size) {
-    if (!UUID.test(id) || !['front', 'back'].includes(face) || !['normal', 'large', 'art'].includes(size))
-      return null;
-    const file = path.join(dir, 'img', size, `${id}-${face}.jpg`);
-    try {
-      return await readFile(file);
-    } catch {
-      /* not cached yet */
-    }
-    if (!inflight.has(file))
-      inflight.set(
+
+  // ---- Images ----
+
+  /** Images being downloaded right now, so asking twice doesn't download twice. */
+  const downloading = new Map();
+  async function getImage(file, findUrl) {
+    const saved = await readIfExists(file);
+    if (saved) return saved;
+    if (!downloading.has(file))
+      downloading.set(
         file,
-        (async () => {
-          const uris = await load(byId(id), true);
-          const u = uris?.[face]?.[size === 'art' ? 'art_crop' : size];
-          if (!u || new URL(u).hostname !== 'cards.scryfall.io') return null;
-          const res = await fetchFn(u, { headers: HEADERS });
-          if (!res.ok) return null;
-          const buf = Buffer.from(await res.arrayBuffer());
-          await save(file, buf);
-          return buf;
-        })().finally(() => inflight.delete(file)),
+        download(file, findUrl).finally(() => downloading.delete(file)),
       );
-    return inflight.get(file);
+    return downloading.get(file);
+  }
+  async function download(file, findUrl) {
+    const url = await findUrl();
+    if (!url) return null;
+    const response = await fetchFn(url, { headers: HEADERS });
+    if (!response.ok) return null;
+    const image = Buffer.from(await response.arrayBuffer());
+    await saveFile(file, image);
+    return image;
+  }
+  const getCardBack = () => getImage(path.join(dir, 'img', 'back.jpg'), async () => CARD_BACK);
+  const getCardImage = (id, side, size) =>
+    getImage(path.join(dir, 'img', size, `${id}-${side}.jpg`), async () => {
+      const links = await load(imageLinksFile(id), { evenIfOld: true });
+      const url = links?.[side]?.[size === 'art' ? 'art_crop' : size];
+      return url && new URL(url).hostname === 'cards.scryfall.io' ? url : null;
+    });
+
+  // ---- Requests ----
+
+  async function answerCards(req, res) {
+    if (!(req.headers['content-type'] ?? '').startsWith('application/json'))
+      return sendJson(res, 415, { error: 'Send JSON.' });
+    const body = await readBody(req, LONGEST_LIST);
+    if (body === null) return sendJson(res, 413, { error: 'That list is too long.' });
+    const { entries } = JSON.parse(body);
+    if (!Array.isArray(entries) || entries.length > MOST_ENTRIES)
+      return sendJson(res, 400, { error: 'Bad list.' });
+    const cleaned = entries.map(({ name, set, num }) => ({
+      name: String(name).slice(0, 200),
+      set: set ? String(set).slice(0, 8) : undefined,
+      num: num ? String(num).slice(0, 8) : undefined,
+    }));
+    return sendJson(res, 200, await getCards(cleaned));
   }
 
-  /** Handles /api/* and /img/*. Resolves true when it answered. */
+  /** Answers /api/cards, /api/printings, /api/token and /img/. */
   return async function handle(req, res) {
-    const url = new URL(req.url, 'http://localhost');
-    const json = (code, v) => {
-      res.writeHead(code, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(v));
-      return true;
-    };
+    const page = pathOf(req);
+    const { searchParams } = new URL(req.url, 'http://localhost');
+    const param = (name) => searchParams.get(name) ?? '';
     try {
-      if (url.pathname === '/api/cards' && req.method === 'POST') {
-        if (!/^application\/json/.test(req.headers['content-type'] ?? ''))
-          return json(415, { error: 'Send JSON.' });
-        let body = '';
-        for await (const c of req) {
-          body += c;
-          if (body.length > 2e5) return json(413, { error: 'That list is too long.' });
-        }
-        const list = JSON.parse(body).entries;
-        if (!Array.isArray(list) || list.length > 400) return json(400, { error: 'Bad list.' });
-        return json(
-          200,
-          await cards(
-            list.map((e) => ({
-              name: String(e.name).slice(0, 200),
-              set: e.set ? String(e.set).slice(0, 8) : undefined,
-              num: e.num ? String(e.num).slice(0, 8) : undefined,
-            })),
-          ),
-        );
-      }
-      if (url.pathname === '/api/printings')
-        return json(200, { cards: await printings(url.searchParams.get('name') ?? '') });
-      if (url.pathname === '/api/token') {
-        const g = (k) => url.searchParams.get(k) ?? '';
-        return json(200, {
-          card: await token({ name: g('name'), p: g('p'), t: g('t'), colors: g('colors'), kw: g('kw') }),
+      if (page === '/api/cards' && req.method === 'POST') return await answerCards(req, res);
+      if (page === '/api/printings')
+        return sendJson(res, 200, { cards: await getPrintings(param('name')) });
+      if (page === '/api/token') {
+        const card = await getToken({
+          name: param('name'),
+          power: param('p'),
+          toughness: param('t'),
+          colors: param('colors'),
+          keywords: param('kw'),
         });
+        return sendJson(res, 200, { card });
       }
-      if (url.pathname === '/img/back.jpg') {
-        const buf = await cardBack();
-        res.writeHead(
-          buf ? 200 : 404,
-          buf ? { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=2592000' } : {},
-        );
-        res.end(buf ?? undefined);
-        return true;
+      if (page === '/img/back.jpg')
+        return sendImage(res, await getCardBack(), 'public, max-age=2592000');
+      const [, size, id, side] =
+        page.match(/^\/img\/(normal|large|art)\/([^/]+)-(front|back)\.jpg$/) ?? [];
+      if (size) {
+        const image = UUID.test(id) ? await getCardImage(id, side, size) : null;
+        return sendImage(res, image, 'public, max-age=31536000, immutable');
       }
-      const m = url.pathname.match(/^\/img\/(normal|large|art)\/([^/]+)-(front|back)\.jpg$/);
-      if (m) {
-        const buf = await image(m[2], m[3], m[1]);
-        if (!buf) {
-          res.writeHead(404);
-          res.end();
-          return true;
-        }
-        res.writeHead(200, {
-          'Content-Type': 'image/jpeg',
-          'Cache-Control': 'public, max-age=31536000, immutable',
-        });
-        res.end(buf);
-        return true;
-      }
-      if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/img/'))
-        return json(404, { error: 'Not found' });
-    } catch (err) {
-      console.warn(`[scryfall] ${err.message}`);
-      if (!res.headersSent) return json(502, { error: "Couldn't reach Scryfall." });
+      if (page.startsWith('/api/') || page.startsWith('/img/'))
+        return sendJson(res, 404, { error: 'Not found' });
+      return false;
+    } catch (error) {
+      console.warn(`[scryfall] ${error.message}`);
+      if (!res.headersSent) return sendJson(res, 502, { error: "Couldn't reach Scryfall." });
       res.end();
       return true;
     }
-    return false;
   };
 }
+
+/** Sends API calls one at a time, spaced out, and waits when Scryfall says to slow down. */
+function createQueue({ fetchFn, gap }) {
+  let queue = Promise.resolve();
+  let lastCall = 0;
+  const call = async (url, options) => {
+    for (let attempt = 0; ; attempt++) {
+      const wait = lastCall + gap - Date.now();
+      if (wait > 0) await sleep(wait);
+      lastCall = Date.now();
+      const response = await fetchFn(API + url, options);
+      if (response.status !== 429 || attempt === 2) return response;
+      await sleep(gap ? 30_000 : 0);
+    }
+  };
+  return (url, { headers, ...options } = {}) => {
+    const next = queue.then(() => call(url, { ...options, headers: { ...HEADERS, ...headers } }));
+    queue = next.catch(() => {}); // one failure shouldn't stop the rest
+    return next;
+  };
+}
+
+/** "Fire // Ice" is looked up as "Fire". */
+const frontName = (name) => name.split(' // ')[0];
+const exactName = (name) => `!"${name.replace(/"/g, '')}"`;
+
+/** Matches the whole name, the front, or either side. */
+function hasName(card, wanted) {
+  const name = card.name.toLowerCase();
+  const full = wanted.toLowerCase();
+  const front = frontName(full);
+  return (
+    name === full ||
+    frontName(name) === front ||
+    !!card.card_faces?.some((face) => face.name.toLowerCase() === front)
+  );
+}
+
+/** Scryfall sends far more than the game needs. */
+const trimCard = (card) => ({
+  id: card.id,
+  oracle_id: card.oracle_id,
+  layout: card.layout,
+  cmc: card.cmc,
+  ...trimFace(card),
+  color_identity: card.color_identity,
+  keywords: card.keywords,
+  legalities: { commander: card.legalities?.commander },
+  game_changer: card.game_changer,
+  set: card.set,
+  collector_number: card.collector_number,
+  artist: card.artist,
+  scryfall_uri: card.scryfall_uri,
+  hasBackImage: !!card.card_faces?.[1]?.image_uris,
+  card_faces: card.card_faces?.map(trimFace),
+});
+const trimFace = (face) => ({
+  name: face.name,
+  mana_cost: face.mana_cost,
+  type_line: face.type_line,
+  oracle_text: face.oracle_text,
+  power: face.power,
+  toughness: face.toughness,
+  loyalty: face.loyalty,
+  colors: face.colors,
+});

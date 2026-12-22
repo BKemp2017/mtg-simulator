@@ -1,71 +1,74 @@
 // Saved decks live in one small file here, so the computer and the phone see the same list.
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import path from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { saveFile } from './files.mjs';
+import { pathOf, readBody, sendJson } from './http.mjs';
 
-const ID = /^[A-Za-z0-9_-]{1,80}$/;
+const DECK_ID = /^[A-Za-z0-9_-]{1,80}$/;
+const LONGEST_DECK = 2_000_000;
+
 export function createDecks({ file }) {
-  let chain = Promise.resolve();
   const read = async () => {
     try {
-      const v = JSON.parse(await readFile(file, 'utf8'));
-      return Array.isArray(v) ? v : [];
-    } catch (e) {
-      if (e.code === 'ENOENT') return [];
-      throw e;
+      const decks = JSON.parse(await readFile(file, 'utf8'));
+      return Array.isArray(decks) ? decks : [];
+    } catch (error) {
+      if (error.code === 'ENOENT') return []; // nothing saved yet
+      throw error;
     }
   };
-  const edit = (fn) => {
-    const run = chain.then(async () => {
-      const v = fn(await read());
-      await mkdir(path.dirname(file), { recursive: true });
-      const tmp = `${file}.tmp`;
-      await writeFile(tmp, JSON.stringify(v));
-      await rename(tmp, file);
-    });
-    chain = run.catch(() => {});
-    return run;
+
+  /** Changes happen one at a time, so two devices saving at once can't overwrite each other. */
+  let lastChange = Promise.resolve();
+  const change = (edit) => {
+    const thisChange = lastChange.then(async () => saveFile(file, JSON.stringify(edit(await read()))));
+    lastChange = thisChange.catch(() => {});
+    return thisChange;
   };
+
+  const save = (deck) =>
+    change((decks) =>
+      decks.some(({ id }) => id === deck.id)
+        ? decks.map((old) => (old.id === deck.id ? deck : old))
+        : [deck, ...decks],
+    );
+  const remove = (id) => change((decks) => decks.filter((deck) => deck.id !== id));
+
   return async function handle(req, res) {
-    const url = new URL(req.url, 'http://localhost');
-    if (!/^\/api\/decks(\/|$)/.test(url.pathname)) return false;
-    const json = (code, v) => {
-      res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-      res.end(JSON.stringify(v));
-      return true;
-    };
-    const id = url.pathname.split('/')[3] ?? '';
+    const [, api, decksPath, id = ''] = pathOf(req).split('/');
+    if (api !== 'api' || decksPath !== 'decks') return false;
+    const send = (status, body) => sendJson(res, status, body, { 'Cache-Control': 'no-store' });
     try {
       if (req.method === 'GET' && !id) {
-        await chain;
-        return json(200, { decks: await read() });
+        await lastChange;
+        return send(200, { decks: await read() });
       }
-      if (!ID.test(id)) return json(400, { error: 'Bad deck.' });
+      if (!DECK_ID.test(id)) return send(400, { error: 'Bad deck.' });
       if (req.method === 'DELETE') {
-        await edit((l) => l.filter((d) => d.id !== id));
-        return json(200, { ok: true });
+        await remove(id);
+        return send(200, { ok: true });
       }
       if (req.method === 'PUT') {
-        let body = '';
-        for await (const c of req) {
-          body += c;
-          if (body.length > 2e6) return json(413, { error: 'That deck is too big.' });
-        }
-        let d;
-        try {
-          d = JSON.parse(body);
-        } catch {
-          return json(400, { error: 'Bad deck.' });
-        }
-        if (typeof d?.name !== 'string' || typeof d?.text !== 'string')
-          return json(400, { error: 'Bad deck.' });
-        d.id = id;
-        await edit((l) => (l.some((x) => x.id === id) ? l.map((x) => (x.id === id ? d : x)) : [d, ...l]));
-        return json(200, { ok: true });
+        const body = await readBody(req, LONGEST_DECK);
+        if (body === null) return send(413, { error: 'That deck is too big.' });
+        const deck = parseDeck(body);
+        if (!deck) return send(400, { error: 'Bad deck.' });
+        await save({ ...deck, id });
+        return send(200, { ok: true });
       }
-      return json(405, { error: 'Not allowed.' });
-    } catch (e) {
-      console.warn(`[decks] ${e.message}`);
-      return json(500, { error: "Couldn't save the deck." });
+      return send(405, { error: 'Not allowed.' });
+    } catch (error) {
+      console.warn(`[decks] ${error.message}`);
+      return send(500, { error: "Couldn't save the deck." });
     }
   };
+}
+
+/** Null if it isn't a deck. */
+function parseDeck(body) {
+  try {
+    const deck = JSON.parse(body);
+    return typeof deck.name === 'string' && typeof deck.text === 'string' ? deck : null;
+  } catch {
+    return null;
+  }
 }

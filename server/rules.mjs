@@ -1,98 +1,99 @@
 // Watches the official Comprehensive Rules. A program can't rewrite its own referee safely, so when a new
 // version comes out this reports exactly which rules that the engine relies on have changed.
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { DAY, readValue, saveValue } from './files.mjs';
+import { pathOf, sendJson } from './http.mjs';
 
 const PAGE = 'https://magic.wizards.com/en/rules';
-const DAY = 86400e3;
+/** The real document has thousands of rules. Far fewer means the download went wrong. */
+const FEWEST_RULES = 1000;
+
 /** Wording only: numbering, punctuation and file encoding don't count as changes. */
-const norm = (s) =>
-  s
+const wordingOf = (rule) =>
+  rule
     .replace(/\(?see (?:also )?rules? [^)]*\)?/gi, '')
     .replace(/\brules? \d+(?:\.\d+[a-z]*)?/gi, 'rule')
     .toLowerCase()
     .replace(/[^a-z0-9{}+/-]+/g, '');
-const hash = (s) => createHash('sha1').update(norm(s)).digest('hex').slice(0, 12);
-export function fingerprints(buf) {
-  let text = new TextDecoder('utf-8').decode(buf);
-  if (text.includes('\uFFFD')) text = new TextDecoder('windows-1252').decode(buf);
-  const byNumber = {},
-    hashes = new Set();
-  for (const l of text.split(/\r\n|\r|\n/)) {
-    const m = l.trim().match(/^(\d{3}\.\d+[a-z]*)\.? (.+)$/);
-    if (!m || byNumber[m[1]]) continue;
-    const h = hash(m[2]);
-    byNumber[m[1]] = { text: m[2], hash: h };
-    hashes.add(h);
+const fingerprint = (rule) => createHash('sha1').update(wordingOf(rule)).digest('hex').slice(0, 12);
+
+/** Reads the rules document into {text, hash} by rule number, plus the set of all hashes. */
+export function fingerprints(document) {
+  let text = new TextDecoder('utf-8').decode(document);
+  if (text.includes('\uFFFD')) text = new TextDecoder('windows-1252').decode(document);
+  const byNumber = {};
+  for (const line of text.split(/\r\n|\r|\n/)) {
+    const [, number, rule] = line.trim().match(/^(\d{3}\.\d+[a-z]*)\.? (.+)$/) ?? [];
+    if (number && !byNumber[number]) byNumber[number] = { text: rule, hash: fingerprint(rule) };
   }
-  return { byNumber, hashes };
+  return { byNumber, hashes: new Set(Object.values(byNumber).map(({ hash }) => hash)) };
 }
+
 /** Rules the engine uses whose wording no longer appears anywhere in the new document. */
-export function compare(used, buf) {
-  const f = fingerprints(buf);
+export function compare(used, document) {
+  const { byNumber, hashes } = fingerprints(document);
+  const changed = Object.entries(used).filter(([, hash]) => !hashes.has(hash));
   return {
-    total: Object.keys(f.byNumber).length,
-    changed: Object.entries(used)
-      .filter(([, h]) => !f.hashes.has(h))
-      .map(([n]) => ({ rule: n, now: f.byNumber[n]?.text.slice(0, 400) ?? null })),
+    total: Object.keys(byNumber).length,
+    changed: changed.map(([rule]) => ({ rule, now: byNumber[rule]?.text.slice(0, 400) ?? null })),
   };
 }
 
-export function createRules({ dir, data, fetchFn = fetch, now = Date.now }) {
+/** The newest rules file linked from the official page. */
+function findNewestFile(html) {
+  const links = html.matchAll(/(\d{4})\/downloads\/MagicCompRules(?: |%20|_)*(\d{4})(\d{2})(\d{2})\.txt/gi);
+  const files = [...links].map(([link, folder, year, month, day]) => ({
+    folder,
+    name: decodeURIComponent(link.split('/').at(-1)),
+    date: `${year}-${month}-${day}`,
+  }));
+  return files.sort((a, b) => b.date.localeCompare(a.date))[0];
+}
+
+export function createRules({ dir, rules, fetchFn = fetch, now = Date.now }) {
   const file = path.join(dir, 'rules-status.json');
-  async function status() {
-    const base = {
-      checkedAgainst: data.checkedAgainst,
-      commanderDate: data.commander.date,
-      uses: Object.keys(data.used).length,
-    };
-    let old = null;
+  const base = {
+    checkedAgainst: rules.checkedAgainst,
+    commanderDate: rules.commander.date,
+    uses: Object.keys(rules.used).length,
+  };
+  const download = async (url) => {
+    const response = await fetchFn(url);
+    if (!response.ok) throw new Error(`${url} answered ${response.status}`);
+    return response;
+  };
+
+  async function checkForChanges() {
+    const newest = findNewestFile(await (await download(PAGE)).text());
+    if (!newest) throw new Error('no rules file on the page');
+    const status = { ...base, latest: newest.date, changed: [], checked: now() };
+    if (newest.date <= rules.checkedAgainst) return status;
+    const address = `https://media.wizards.com/${newest.folder}/downloads/${encodeURIComponent(newest.name)}`;
+    const document = Buffer.from(await (await download(address)).arrayBuffer());
+    const { total, changed } = compare(rules.used, document);
+    if (total < FEWEST_RULES) throw new Error('rules file looks wrong');
+    return { ...status, changed };
+  }
+
+  /** Looks at most once a day. If that fails, the last answer is better than none. */
+  async function getStatus() {
+    let saved = await readValue(file);
+    // An answer from an older version of the game compared against different rules.
+    if (saved?.value.checkedAgainst !== base.checkedAgainst) saved = null;
+    if (saved && now() - saved.savedAt < DAY) return saved.value;
     try {
-      old = JSON.parse(await readFile(file, 'utf8'));
-      if (old.v.checkedAgainst === base.checkedAgainst && now() - old.at < DAY) return old.v;
-    } catch {
-      /* first time */
-    }
-    try {
-      const r = await fetchFn(PAGE);
-      if (!r.ok) throw new Error(`rules page answered ${r.status}`);
-      const html = await r.text();
-      const found = [
-        ...html.matchAll(/(\d{4})\/downloads\/MagicCompRules(?: |%20|_)*(\d{4})(\d{2})(\d{2})\.txt/gi),
-      ]
-        .map((m) => ({
-          year: m[1],
-          file: decodeURIComponent(m[0].split('/').at(-1)),
-          date: `${m[2]}-${m[3]}-${m[4]}`,
-        }))
-        .sort((a, b) => b.date.localeCompare(a.date))[0];
-      if (!found) throw new Error('no rules file on the page');
-      const v = { ...base, latest: found.date, changed: [], checked: now() };
-      if (found.date > data.checkedAgainst) {
-        const t = await fetchFn(
-          `https://media.wizards.com/${found.year}/downloads/${encodeURIComponent(found.file)}`,
-        );
-        if (!t.ok) throw new Error(`rules file answered ${t.status}`);
-        const c = compare(data.used, Buffer.from(await t.arrayBuffer()));
-        if (c.total < 1000) throw new Error('rules file looks wrong');
-        v.changed = c.changed;
-      }
-      await mkdir(dir, { recursive: true });
-      await writeFile(file, JSON.stringify({ at: now(), v }));
-      return v;
-    } catch (e) {
-      console.warn(`[rules] ${e.message}`);
-      return old?.v.checkedAgainst === base.checkedAgainst
-        ? { ...old.v, offline: true }
-        : { ...base, latest: null, changed: [], offline: true };
+      const status = await checkForChanges();
+      await saveValue(file, status, now());
+      return status;
+    } catch (error) {
+      console.warn(`[rules] ${error.message}`);
+      return { ...(saved?.value ?? { ...base, latest: null, changed: [] }), offline: true };
     }
   }
+
   return async function handle(req, res) {
-    if (new URL(req.url, 'http://localhost').pathname !== '/api/rules') return false;
-    const v = await status();
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    res.end(JSON.stringify(v));
-    return true;
+    if (pathOf(req) !== '/api/rules') return false;
+    return sendJson(res, 200, await getStatus(), { 'Cache-Control': 'no-store' });
   };
 }

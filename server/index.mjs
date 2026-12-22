@@ -3,13 +3,15 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createApi, okHost } from './api.mjs';
+import { createApi, isAllowedHost } from './api.mjs';
+import { pathOf } from './http.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'dist');
 const port = Number(process.env.PORT ?? 5180);
-const handle = createApi(root);
-const TYPES = {
+const answerApi = createApi(root);
+
+const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
   '.css': 'text/css',
@@ -19,44 +21,44 @@ const TYPES = {
   '.png': 'image/png',
   '.webmanifest': 'application/manifest+json',
 };
-createServer(async (req, res) => {
-  if (!okHost(req.headers.host)) {
-    res.writeHead(403);
-    res.end();
-    return;
-  }
-  if (await handle(req, res)) return;
-  let p;
+
+async function handle(req, res) {
+  const refuse = (status, message) => {
+    res.writeHead(status);
+    res.end(message);
+  };
+  if (!isAllowedHost(req.headers.host)) return refuse(403);
+  if (await answerApi(req, res)) return;
+
+  let page;
   try {
-    p = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+    page = decodeURIComponent(pathOf(req));
   } catch {
-    res.writeHead(400);
-    res.end();
-    return;
+    return refuse(400);
   }
-  const file = path.join(dist, p === '/' ? 'index.html' : p);
-  if (!file.startsWith(dist + path.sep)) {
-    res.writeHead(403);
-    res.end();
-    return;
-  }
+  const file = path.join(dist, page === '/' ? 'index.html' : page);
+  if (!file.startsWith(dist + path.sep)) return refuse(403); // outside the app's folder
   try {
-    const b = await readFile(file);
+    const contents = await readFile(file);
+    // Files in /assets get a new name whenever they change, so they can be kept forever.
+    const isPermanent = page.startsWith('/assets/');
     res.writeHead(200, {
-      'Content-Type': TYPES[path.extname(file)] ?? 'application/octet-stream',
-      'Cache-Control': p.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+      'Content-Type': CONTENT_TYPES[path.extname(file)] ?? 'application/octet-stream',
+      'Cache-Control': isPermanent ? 'public, max-age=31536000, immutable' : 'no-cache',
     });
-    res.end(b);
+    res.end(contents);
   } catch {
-    res.writeHead(404);
-    res.end('Not found');
+    refuse(404, 'Not found');
   }
-})
-  .on('error', (e) => {
+}
+
+createServer(handle)
+  .on('error', (error) => {
+    const isBusy = error.code === 'EADDRINUSE';
     console.error(
-      e.code === 'EADDRINUSE'
+      isBusy
         ? `\n  Port ${port} is busy. The game may already be running: http://localhost:${port}\n`
-        : e.message,
+        : error.message,
     );
     process.exit(1);
   })
