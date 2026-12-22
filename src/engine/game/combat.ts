@@ -10,142 +10,162 @@ import {
   permanents,
   statsOf,
 } from '../state.ts';
-import type { Card, Game, Target } from '../types.ts';
+import type { Card, Game, Player, Target } from '../types.ts';
 import { damage } from './damage.ts';
 import { listNames, say } from './log.ts';
 import { pump } from './stack.ts';
 import { fireTriggers } from './triggers.ts';
 
-export function declareAttack(game: Game, ds: { id: number; def: Target }[]) {
-  if (game.phase !== 'attackers' || game.stage) return;
-  game.stage = 1;
-  const ok = ds.filter(
-    (d) => canAttack(game, game.cards[d.id]) && game.cards[d.id].controller === game.active,
-  );
+export interface Attack {
+  id: number;
+  def: Target;
+}
+
+/** 508.1d: creatures that attack "if able" join in, whether you picked them or not. */
+function addForcedAttackers(game: Game, attacks: Attack[]) {
+  const rival = opponents(game, game.active)[0];
+  if (!rival) return;
   for (const id of game.players[game.active].battlefield) {
     const card = game.cards[id];
-    const player = opponents(game, game.active)[0];
-    if (
-      player &&
-      hasKeyword(game, card, 'mustattack') &&
-      canAttack(game, card) &&
-      !ok.some((d) => d.id === id)
-    ) {
-      ok.push({ id, def: { kind: 'player', id: player.id } });
-      say(game, game.active, `has to attack with ${nameOf(game, id)}.`, id);
-    }
-  } // 508.1d
-  for (const d of ok) {
-    const card = game.cards[d.id];
-    card.attacking = d.def;
+    const forced = hasKeyword(game, card, 'mustattack') && canAttack(game, card);
+    if (!forced || attacks.some((attack) => attack.id === id)) continue;
+    attacks.push({ id, def: { kind: 'player', id: rival.id } });
+    say(game, game.active, `has to attack with ${nameOf(game, id)}.`, id);
+  }
+}
+
+export function declareAttack(game: Game, chosen: Attack[]) {
+  if (game.phase !== 'attackers' || game.stage) return;
+  game.stage = 1;
+  const attacks = chosen.filter(
+    ({ id }) => canAttack(game, game.cards[id]) && game.cards[id].controller === game.active,
+  );
+  addForcedAttackers(game, attacks);
+  for (const { id, def } of attacks) {
+    const card = game.cards[id];
+    card.attacking = def;
     if (!hasKeyword(game, card, 'vigilance')) card.tapped = true;
   }
   game.version++;
-  if (ok.length) {
+  if (attacks.length) {
     game.attacked = true;
-    const by = new Map<string, string[]>();
-    for (const d of ok) {
-      const n = d.def.kind === 'player' ? game.players[d.def.id].name : nameOf(game, d.def.id);
-      by.set(n, [...(by.get(n) ?? []), nameOf(game, d.id)]);
+    const attackersOf = new Map<string, string[]>();
+    for (const { id, def } of attacks) {
+      const defender = def.kind === 'player' ? game.players[def.id].name : nameOf(game, def.id);
+      attackersOf.set(defender, [...(attackersOf.get(defender) ?? []), nameOf(game, id)]);
     }
-    for (const [n, l] of by) say(game, game.active, `attacks ${n} with ${listNames(l)}.`, ok[0].id);
+    for (const [defender, names] of attackersOf)
+      say(game, game.active, `attacks ${defender} with ${listNames(names)}.`, attacks[0].id);
   }
-  for (const d of ok)
-    fireTriggers(game, 'attacks', {
-      card: game.cards[d.id],
-      player: defenderPlayer(game, d.def),
-      def: d.def,
-    });
-  if (ok.length) fireTriggers(game, 'youAttack', { player: game.active });
+  for (const { id, def } of attacks)
+    fireTriggers(game, 'attacks', { card: game.cards[id], player: defenderPlayer(game, def), def });
+  if (attacks.length) fireTriggers(game, 'youAttack', { player: game.active });
   pump(game);
 }
 
-export function declareBlocks(game: Game, playerId: number, bs: { blocker: number; attacker: number }[]) {
+export function declareBlocks(game: Game, playerId: number, blocks: { blocker: number; attacker: number }[]) {
   if (game.phase !== 'blockers' || game.blocksLeft[0] !== playerId) return;
   game.blocksLeft.shift();
-  const per = new Map<number, number[]>();
-  for (const b of bs) {
-    const card = game.cards[b.blocker],
-      other = game.cards[b.attacker];
-    if (
-      card.controller === playerId &&
-      other.attacking &&
-      defenderPlayer(game, other.attacking) === playerId &&
-      canBlock(game, card, other)
-    )
-      per.set(other.id, [...(per.get(other.id) ?? []), card.id]);
+  const blockersOf = new Map<number, number[]>();
+  for (const block of blocks) {
+    const blocker = game.cards[block.blocker];
+    const attacker = game.cards[block.attacker];
+    const attackingMe = attacker.attacking && defenderPlayer(game, attacker.attacking) === playerId;
+    if (blocker.controller === playerId && attackingMe && canBlock(game, blocker, attacker))
+      blockersOf.set(attacker.id, [...(blockersOf.get(attacker.id) ?? []), blocker.id]);
   }
-  for (const [a, l] of per) {
-    const card = game.cards[a];
-    if (hasKeyword(game, card, 'menace') && l.length < 2) continue;
-    card.blocked = true;
-    for (const b of l) {
-      game.cards[b].blocking = a;
-      fireTriggers(game, 'blocks', { card: game.cards[b] });
+  for (const [attackerId, blockers] of blockersOf) {
+    const attacker = game.cards[attackerId];
+    if (hasKeyword(game, attacker, 'menace') && blockers.length < 2) continue;
+    attacker.blocked = true;
+    for (const id of blockers) {
+      game.cards[id].blocking = attackerId;
+      fireTriggers(game, 'blocks', { card: game.cards[id] });
     }
-    say(
-      game,
-      playerId,
-      `blocks ${nameOf(game, a)} with ${l.map((x) => nameOf(game, x)).join(' and ')}.`,
-      l[0],
-    );
+    const names = blockers.map((id) => nameOf(game, id)).join(' and ');
+    say(game, playerId, `blocks ${nameOf(game, attackerId)} with ${names}.`, blockers[0]);
   }
   game.version++;
   pump(game);
 }
 
+interface Hit {
+  source: Card;
+  target: Target;
+  amount: number;
+}
+
+/** With first strike around, combat has two damage steps. This is who hits in each one. */
+function strikesIn(game: Game, card: Card, firstStep: boolean) {
+  const double = hasKeyword(game, card, 'double strike');
+  const first = hasKeyword(game, card, 'first strike');
+  return firstStep ? first || double : !first || double;
+}
+
+/** 510.1c: damage goes to one blocker at a time, weakest first. Trample carries over to the player. */
+function blockedAttackerHits(game: Game, attacker: Card, blockers: Card[]): Hit[] {
+  const hits: Hit[] = [];
+  const deathtouch = hasKeyword(game, attacker, 'deathtouch');
+  const trample = hasKeyword(game, attacker, 'trample');
+  const healthLeft = (card: Card) => statsOf(game, card).toughness - card.damage;
+  let left = Math.max(0, statsOf(game, attacker).power);
+  blockers.sort((a, b) => healthLeft(a) - healthLeft(b));
+  blockers.forEach((blocker, i) => {
+    const lethal = deathtouch ? 1 : Math.max(1, healthLeft(blocker));
+    const isLast = i === blockers.length - 1;
+    const amount = isLast && !trample ? left : Math.min(left, lethal);
+    if (amount > 0) hits.push({ source: attacker, target: { kind: 'card', id: blocker.id }, amount });
+    left -= amount;
+  });
+  if (trample && left > 0) hits.push({ source: attacker, target: attacker.attacking!, amount: left });
+  return hits;
+}
+
+/** One combat damage step. All of its damage is dealt at the same time. */
 export function combatDamage(game: Game) {
-  const cards = attackers(game);
-  const bl = (a: Card) => permanents(game).filter((b) => b.blocking === a.id);
-  const firsts = [...cards, ...permanents(game).filter((card) => card.blocking !== null)].some(
+  const fighters = [...attackers(game), ...permanents(game).filter((card) => card.blocking !== null)];
+  const anyFirstStrike = fighters.some(
     (card) => hasKeyword(game, card, 'first strike') || hasKeyword(game, card, 'double strike'),
   );
-  const hits = (card: Card, first: boolean) => {
-    const d = hasKeyword(game, card, 'double strike'),
-      f = hasKeyword(game, card, 'first strike');
-    return first ? f || d : !f || d;
-  };
-  if (game.stage === 0 && !firsts) game.stage = 1;
-  const first = game.stage === 0;
+  if (game.stage === 0 && !anyFirstStrike) game.stage = 1;
+  const firstStep = game.stage === 0;
   game.stage++;
-  const todo: [Card, Target, number][] = [];
-  for (const a of cards) {
-    const group = bl(a);
-    if (hits(a, first)) {
-      let k = Math.max(0, statsOf(game, a).power);
-      const dt = hasKeyword(game, a, 'deathtouch');
-      if (!a.blocked) todo.push([a, a.attacking!, k]);
-      else {
-        group.sort(
-          (card, other) =>
-            statsOf(game, card).toughness - card.damage - (statsOf(game, other).toughness - other.damage),
-        );
-        const tr = hasKeyword(game, a, 'trample');
-        group.forEach((b, i) => {
-          const need = dt ? 1 : Math.max(1, statsOf(game, b).toughness - b.damage);
-          const d = i === group.length - 1 && !tr ? k : Math.min(k, need);
-          if (d > 0) todo.push([a, { kind: 'card', id: b.id }, d]);
-          k -= d;
-        });
-        if (tr && k > 0) todo.push([a, a.attacking!, k]);
-      }
+
+  const hits: Hit[] = [];
+  for (const attacker of attackers(game)) {
+    const blockers = permanents(game).filter((card) => card.blocking === attacker.id);
+    if (strikesIn(game, attacker, firstStep)) {
+      const power = Math.max(0, statsOf(game, attacker).power);
+      if (attacker.blocked) hits.push(...blockedAttackerHits(game, attacker, blockers));
+      else hits.push({ source: attacker, target: attacker.attacking!, amount: power });
     }
-    for (const b of group)
-      if (hits(b, first)) todo.push([b, { kind: 'card', id: a.id }, Math.max(0, statsOf(game, b).power)]);
+    for (const blocker of blockers)
+      if (strikesIn(game, blocker, firstStep))
+        hits.push({
+          source: blocker,
+          target: { kind: 'card', id: attacker.id },
+          amount: Math.max(0, statsOf(game, blocker).power),
+        });
   }
-  for (const [card, target, k] of todo) damage(game, card, target, k, true);
-  for (const player of game.players) {
-    const h = todo.filter(([, target, k]) => target.kind === 'player' && target.id === player.id && k > 0);
-    if (h.length)
-      say(
-        game,
-        player.id,
-        player.seat === 'horde'
-          ? `takes ${h.reduce((a, x) => a + x[2], 0)} combat damage, so it loses that many cards (${player.library.length} left).`
-          : `takes ${h.reduce((a, x) => a + x[2], 0)} combat damage from ${listNames(h.map((x) => nameOf(game, x[0].id)))} (${player.life} life).`,
-        h[0][0].id,
-      );
-  }
+  for (const { source, target, amount } of hits) damage(game, source, target, amount, true);
+  for (const player of game.players) reportDamage(game, player, hits);
+}
+
+function reportDamage(game: Game, player: Player, hits: Hit[]) {
+  const taken = hits.filter(
+    ({ target, amount }) => target.kind === 'player' && target.id === player.id && amount > 0,
+  );
+  if (!taken.length) return;
+  const total = taken.reduce((sum, hit) => sum + hit.amount, 0);
+  const names = listNames(taken.map((hit) => nameOf(game, hit.source.id)));
+  say(
+    game,
+    player.id,
+    player.seat === 'horde'
+      ? `takes ${total} combat damage, so it loses that many cards (${player.library.length} left).`
+      : `takes ${total} combat damage from ${names} (${player.life} life).`,
+    taken[0].source.id,
+  );
 }
 
 export function endCombat(game: Game) {
