@@ -100,6 +100,10 @@ Turn the coaching down as you improve. You can change it mid-game:
 - **Nudges only:** Hint gives you a clue but never the answer.
 - **Off:** no hints, no tips, and no outline on the cards you can play.
 
+### Review after each game
+
+When a game ends, the window shows how it went and up to three turns where a different play would have helped: a missed knockout, a land or mana you didn't use, an attack or a block. Each tip is tested by playing both choices many times, and ones that didn't hold up are left out. **Go back and try it** returns you to that turn, if it's within your last 60 decisions. With coaching off, press **Review the game** to see it.
+
 ## Controls
 
 - **Click or drag** a card to play it. Cards you can play right now have a teal outline, unless coaching is off. Clicking one you can't play tells you why.
@@ -155,7 +159,7 @@ Every file starts with what it's for, and files stay short enough to read in one
 | `server/` | A small local server. It gets cards from Scryfall and precons from MTGJSON, saves what it downloads, and keeps your decks in `.data/decks.json`. It only listens on this computer; Tailscale forwards to it |
 | `tests/` | Rules, whole games, the server, and the app in a real browser |
 
-`parse.ts`, `game.ts` and `ai.ts` in `src/engine/` are the front doors to the folders with the same names. Two more files there are worth knowing: `sim.ts` plays ahead to test options, and `teach.ts` holds the coach's words.
+`parse.ts`, `game.ts` and `ai.ts` in `src/engine/` are the front doors to the folders with the same names. Three more files there are worth knowing: `sim.ts` plays ahead to test options, `teach.ts` holds the coach's words, and `review.ts` looks back over a finished game.
 
 ### Good places to start
 

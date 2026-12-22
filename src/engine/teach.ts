@@ -13,6 +13,8 @@ export const KEYWORD_HELP: Record<string, string> = {
   'double strike': 'It deals combat damage twice: first, and again with everyone else.',
   deathtouch: 'Any damage it deals to a creature kills that creature.',
   lifelink: 'You gain life equal to the damage it deals.',
+  connives:
+    'Draw a card, then discard a card. If you discarded a nonland card, the creature that connived gets a +1/+1 counter.',
   vigilance: "Attacking doesn't tap it, so it can still block.",
   haste: 'It can attack and use {T} abilities the turn it arrives.',
   trample: 'Damage left over after killing its blockers hits the player.',

@@ -117,6 +117,7 @@ export type Effect =
       to: Selector;
     }
   | { op: 'counters'; amount: Amount; kind: string; to: Selector }
+  | { op: 'connive'; amount: Amount; to: Selector }
   | {
       op: 'pump';
       power: Amount;
@@ -146,7 +147,14 @@ export type Effect =
   | { op: 'mana'; units: string[][] }
   | { op: 'fight'; fighter: Reference; to: Selector }
   | { op: 'may'; effects: Effect[]; text: string }
-  | { op: 'modal'; choose: number; upTo?: boolean; modes: { text: string; effects: Effect[] }[] }
+  | {
+      op: 'modal';
+      choose: number;
+      upTo?: boolean;
+      /** Picked by chance. With 'unlessDiscarded', you choose if you discarded a card this turn. */
+      random?: 'always' | 'unlessDiscarded';
+      modes: { text: string; effects: Effect[] }[];
+    }
   | { op: 'attach'; to: Selector }
   | { op: 'crew'; amount: number }
   | { op: 'extraLand' | 'extraCombat' | 'extraTurn' | 'win' | 'noop' | 'proliferate' }
@@ -207,6 +215,7 @@ export type TriggerOn =
   | 'gainLife'
   | 'draws'
   | 'discards'
+  | 'connives'
   | 'youAttack'
   | 'sacrificed'
   | 'becomesTarget';
@@ -344,6 +353,8 @@ export interface Player {
   mulligans: number;
   drewFromEmpty: boolean;
   damageDealt: number;
+  /** Cards discarded this turn. Missing in games saved before this was counted. */
+  discarded?: number;
   /** Counts shuffles, so the table knows when to animate one. */
   shuffles: number;
   /** Poison, energy, experience and anything else a player collects. */

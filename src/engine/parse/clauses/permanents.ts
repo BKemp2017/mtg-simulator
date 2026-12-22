@@ -23,6 +23,18 @@ function perThing(amount: Amount | null, filter: Filter | null): Amount | null {
 }
 
 export const permanentRules: ClauseRule[] = [
+  // "It connives", "target creature you control connives", "you may have it connive"
+  whole(
+    /^(?:you may )?(?:have )?(.+?) connives?(?: (\d+|X))?(?:, where X is (.+))?$/i,
+    ([, what, count, whereX], { asChoice, context }) => {
+      const isHeOrShe = /^s?he$/i.test(what);
+      if (isHeOrShe && context.lost) return null;
+      const to = remember(parseSelector(isHeOrShe ? 'it' : what, context), context);
+      const amount = whereX ? readAmount(whereX, context) : count ? readNumber(count) : fixed(1);
+      if (!to || to.sel === 'all' || !amount) return null;
+      return asChoice({ op: 'connive', amount, to });
+    },
+  ),
   action(/^(destroy|exile|tap|untap|gain control of) (.+)$/i, ([, verb, what], clause) => {
     if (clause.hasSubject && clause.who !== 'you') return null;
     const selector = parseSelector(what, clause.context);

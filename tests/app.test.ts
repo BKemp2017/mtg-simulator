@@ -166,7 +166,7 @@ describe('saved game', () => {
     const state = game('dummy');
     state.players[0].counters.energy = 2;
     state.players[0].life = 33;
-    saveGame({ mode: 'goldfish' } as never, state);
+    saveGame({ setup: { mode: 'goldfish' } as never, game: state });
     const s = savedGame()!;
     expect(s.game.players).toEqual(state.players);
     expect(waiting(s.game)).toEqual(waiting(state));
@@ -176,11 +176,11 @@ describe('saved game', () => {
   });
   it('forgets finished, cleared and damaged games', () => {
     const state = game('dummy');
-    saveGame({} as never, state);
+    saveGame({ setup: {} as never, game: state });
     clearGame();
     expect(savedGame()).toBeNull();
     state.over = true;
-    saveGame({} as never, state);
+    saveGame({ setup: {} as never, game: state });
     expect(savedGame()).toBeNull();
     localStorage.setItem('commander-trainer.game.v3', '{oops');
     expect(savedGame()).toBeNull();

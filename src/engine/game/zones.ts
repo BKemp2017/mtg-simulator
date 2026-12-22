@@ -223,8 +223,15 @@ export function mill(game: Game, player: Player, count: number) {
   if (milled) say(game, player.id, `mills ${milled} card${milled > 1 ? 's' : ''}.`);
 }
 
+/** Some cards ask whether you discarded a card this turn. */
+export function countDiscard(game: Game, playerId: number) {
+  const player = game.players[playerId];
+  player.discarded = (player.discarded ?? 0) + 1;
+}
+
 export function discard(game: Game, playerId: number, id: number) {
   say(game, playerId, `discards ${nameOf(game, id)}.`, id);
+  countDiscard(game, playerId);
   move(game, id, 'graveyard');
   fireTriggers(game, 'discards', { player: playerId, card: game.cards[id] });
 }

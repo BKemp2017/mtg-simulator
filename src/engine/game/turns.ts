@@ -72,6 +72,7 @@ export function beginTurn(game: Game) {
   game.turn++;
   if (game.turn > 1) passTurn(game);
   const player = game.players[game.active];
+  for (const each of game.players) each.discarded = 0;
   enterPhase(game, 'untap');
   player.landsPlayed = 0;
   player.extraLands = 0;

@@ -234,7 +234,6 @@ describe('text it is not sure about is left to you, not guessed', () => {
     ['Draw a card if you control a Dragon.'],
     ['Destroy target creature. If it was blue, draw a card.'],
     ['Max speed — Creatures you control get +1/+0.', 'Enchantment'],
-    ['Choose one at random —\n• Draw a card.\n• You gain 2 life.'],
   ])('%s', (text, type?) => expect(read(text, type)).toBe(true));
   it.each<(string | undefined)[]>([
     ['Destroy target creature. Its controller loses 1 life.'],
@@ -242,6 +241,7 @@ describe('text it is not sure about is left to you, not guessed', () => {
       'Target creature you control gets +2/+2 until end of turn. It fights target creature an opponent controls.',
     ],
     ['Create two Treasure tokens. You gain 2 life.'],
+    ['Choose one at random —\n• Draw a card.\n• You gain 2 life.'],
     ['When this creature dies, create two 1/1 black Rat creature tokens.', 'Creature — Rat'],
     ['{T}: Add {G}. Activate only if you control a Forest or an Island.', 'Land'],
   ])('reads: %s', (text, type?) => expect(read(text, type)).toBe(false));

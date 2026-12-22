@@ -88,6 +88,8 @@ export interface SimRow {
   /** The share of games lost and won, from 0 to 1. */
   lost: number;
   won: number;
+  /** How many turns of the game were played, on average. Fewer means someone won sooner. */
+  length: number;
 }
 export interface SimResult {
   rows: SimRow[];
@@ -103,6 +105,10 @@ interface SimOptions {
   top?: number;
   games?: number;
   seed?: number;
+  /** Compare exactly these, instead of the usual options. */
+  only?: Action[];
+  /** Extra score for each turn sooner that a game is won. */
+  speedBonus?: number;
 }
 
 /** Running totals for one option. */
@@ -114,17 +120,21 @@ class Tally {
   dealt = 0;
   lost = 0;
   won = 0;
+  length = 0;
 
-  add(game: Game, me: number, damageBefore: number) {
-    const score = evaluate(game, me);
+  add(game: Game, me: number, start: Game, speedBonus: number) {
+    const length = game.turn - start.turn;
+    const hasWon = game.over && game.winner === me;
+    const score = evaluate(game, me) - (hasWon ? length * speedBonus : 0);
     const player = game.players[me];
     this.games++;
     this.score += score;
     this.scoreSquared += score * score;
     this.life += player.life;
-    this.dealt += player.damageDealt - damageBefore;
+    this.dealt += player.damageDealt - start.players[me].damageDealt;
     this.lost += player.lost ? 1 : 0;
-    this.won += game.over && game.winner === me ? 1 : 0;
+    this.won += hasWon ? 1 : 0;
+    this.length += length;
   }
 
   summary(label: string, action: Action): SimRow {
@@ -141,19 +151,20 @@ class Tally {
       dealt: this.dealt / games,
       lost: this.lost / games,
       won: this.won / games,
+      length: this.length / games,
     };
   }
 }
 
 /** Plays every option the same number of times, reporting results as they come in. */
 export function* simulate(game: Game, me: number, options: SimOptions = {}): Generator<SimResult> {
-  const { turns = 3, games = 40, top = 5, seed = 12345 } = options;
+  const { turns = 3, games = 40, top = 5, seed = 12345, only, speedBonus = 0 } = options;
   const start = cloneGame(game);
   start.log = [];
   start.quiet = true;
   // Two copies of the same card are the same choice.
   const byLabel = new Map<string, Action>();
-  for (const action of choices(start, me, top)) {
+  for (const action of only ?? choices(start, me, top)) {
     const label = describe(start, action);
     if (!byLabel.has(label)) byLabel.set(label, action);
   }
@@ -164,11 +175,10 @@ export function* simulate(game: Game, me: number, options: SimOptions = {}): Gen
       const trial = cloneGame(start);
       trial.rng = (seed + round * 7919) | 0;
       hideInfo(trial, me); // same shuffle for every option, so luck cancels out
-      const damageBefore = trial.players[me].damageDealt;
       if (!doAction(trial, me, action).ok) continue;
       if (action.type !== 'pass') finishChoices(trial, me);
       playOut(trial, me, turns);
-      tally.add(trial, me, damageBefore);
+      tally.add(trial, me, start, speedBonus);
     }
     const isLast = round === games - 1;
     if (round % 5 === 4 || isLast) yield summarize(candidates, turns);

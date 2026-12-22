@@ -180,6 +180,8 @@ export function effectWorth(game: Game, effect: Effect, me: number, sourceId: nu
       const power = amountOf(game, effect.power, me, source, item);
       return (effect.to.sel === 'all' ? attackers.length : 1) * (power * 0.7 + effect.keywords.length * 0.8);
     }
+    case 'connive':
+      return 2 * amount;
     case 'counters':
       return effect.kind === '+1/+1' ? amount * 1.6 : 0.5;
     case 'fight':
@@ -197,8 +199,12 @@ export function effectWorth(game: Game, effect: Effect, me: number, sourceId: nu
       return 0;
     case 'may':
       return totalWorth(game, effect.effects, me, sourceId, x);
-    case 'modal':
-      return Math.max(...effect.modes.map((mode) => totalWorth(game, mode.effects, me, sourceId, x)));
+    case 'modal': {
+      const worths = effect.modes.map((mode) => totalWorth(game, mode.effects, me, sourceId, x));
+      const canChoose =
+        !effect.random || (effect.random === 'unlessDiscarded' && !!game.players[me].discarded);
+      return canChoose ? Math.max(...worths) : sum(worths, (worth) => worth) / worths.length;
+    }
     case 'manual':
       return 1;
     default:

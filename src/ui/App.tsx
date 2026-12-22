@@ -1,7 +1,7 @@
 // Switches between the title screen, the setup screen and the game.
 import { useState } from 'react';
-import type { Game } from '../engine/types.ts';
 import { Home } from './home/Home.tsx';
+import type { SavedGame } from './resume.ts';
 import { clearGame, savedGame } from './resume.ts';
 import type { Setup } from './start.ts';
 import { Table } from './table/Table.tsx';
@@ -11,14 +11,14 @@ type Screen =
   | { at: 'title' }
   | { at: 'home'; focus: 'play' | 'decks' }
   /** A new `key` deals a new game, even with the same setup. */
-  | { at: 'game'; key: number; setup: Setup; saved?: Game };
+  | { at: 'game'; key: number; setup: Setup; saved?: SavedGame };
 
 export function App() {
   const [screen, goTo] = useState<Screen>({ at: 'title' });
   const start = (setup: Setup) => goTo({ at: 'game', key: Date.now(), setup });
   const resume = () => {
     const saved = savedGame();
-    if (saved) goTo({ at: 'game', key: Date.now(), setup: saved.setup, saved: saved.game });
+    if (saved) goTo({ at: 'game', key: Date.now(), setup: saved.setup, saved });
   };
   switch (screen.at) {
     case 'title':

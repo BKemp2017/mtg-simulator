@@ -128,6 +128,28 @@ describe('on a computer', () => {
       expect(await life(page, '.foes')).toBe(35);
     }));
 
+  it('reviews the game at the end, and goes back to the turn that mattered', () =>
+    withPage(DESKTOP, async (page) => {
+      await startGame(page);
+      await button(page, 'Tokens').click();
+      await page.getByLabel('Name').fill('Ogre');
+      await page.getByLabel('Power').fill('9');
+      await page.getByLabel('How many').fill('6');
+      await button(page, 'Create').click();
+      await endTurn(page); // they just arrived, so they can't attack yet
+      await endTurn(page); // but this turn they could have won the game
+      await button(page, 'Go to combat').click();
+      await button(page, 'Select all').click();
+      await button(page, 'Attack with 6').click();
+
+      const review = page.getByRole('region', { name: 'Game review' });
+      expect(await review.innerText()).toContain('You could have knocked out');
+      await review.getByRole('status').waitFor({ state: 'detached' });
+      await review.getByRole('button', { name: 'Go back and try it' }).first().click();
+      expect(await page.getByRole('dialog').count()).toBe(0);
+      expect(await page.locator('.side header').innerText()).toContain('Turn 2');
+    }));
+
   it('makes a new token from scratch', () =>
     withPage(DESKTOP, async (page) => {
       await startGame(page);

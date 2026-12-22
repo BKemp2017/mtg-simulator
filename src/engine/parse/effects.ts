@@ -133,11 +133,17 @@ const HOW_MANY: Record<string, number> = {
   three: 3,
 };
 
+/** The game rolls for you, unless the card says a discard lets you pick. */
+const AT_RANDOM =
+  /^choose one at random(?: —|\.)?( If you discarded a card this turn, you choose one instead\.)?\s*$/i;
+
 /** "Choose one —" and the bullet points under it. */
 function readModes(text: string, trigger: boolean, it: Reference): ParsedEffects | null {
   const [heading, ...bullets] = text.split('\n• ');
-  if (!bullets.length || /\bat random\b/i.test(heading)) return null;
-  const match = heading.match(
+  if (!bullets.length) return null;
+  const byChance = heading.match(AT_RANDOM);
+  if (!byChance && /\bat random\b/i.test(heading)) return null;
+  const match = (byChance ? 'choose one —' : heading).match(
     /^(.*?)choose (one or both|one or more|up to one|up to two|one|two|three)\b[^—]*—?\s*$/is,
   );
   if (!match) return null;
@@ -151,7 +157,13 @@ function readModes(text: string, trigger: boolean, it: Reference): ParsedEffects
   return {
     effects: [
       ...first.effects,
-      { op: 'modal', choose: HOW_MANY[count] ?? modes.length, upTo: /or|up/.test(count), modes },
+      {
+        op: 'modal',
+        choose: HOW_MANY[count] ?? modes.length,
+        upTo: /or|up/.test(count),
+        ...(byChance && { random: byChance[1] ? 'unlessDiscarded' : 'always' }),
+        modes,
+      },
     ],
     ready: first.ready,
   };

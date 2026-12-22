@@ -1,11 +1,13 @@
 // The game table. This file holds what's selected and what's open, and lays out the pieces.
 import { useEffect, useRef, useState } from 'react';
+import type { Action } from '../../engine/ai.ts';
 import { getDef } from '../../engine/cards.ts';
 import { answer, canCast, canPlayLand, changeByHand, waiting } from '../../engine/game.ts';
 import { nameOf, sameTarget } from '../../engine/state.ts';
 import type { Game, Prompt, Target } from '../../engine/types.ts';
 import { usePhone } from '../phone.ts';
 import type { Coaching } from '../prefs.ts';
+import type { SavedGame } from '../resume.ts';
 import { getCoaching, getPref, setPref } from '../prefs.ts';
 import type { Setup } from '../start.ts';
 import { Arrows } from './Arrows.tsx';
@@ -38,7 +40,7 @@ import { ZoneSheet } from './ZoneSheet.tsx';
 interface TableProps {
   setup: Setup;
   /** A game to pick up where it left off. */
-  saved?: Game;
+  saved?: SavedGame;
   onTitle: () => void;
   onExit: () => void;
   onAgain: () => void;
@@ -72,7 +74,7 @@ export function Table({ setup, saved, onTitle, onExit, onAgain }: TableProps) {
   };
 
   // ---- The game ----
-  const { game, tick, effects, makeMove, undo, canUndo } = useGame({
+  const { game, tick, record, effects, makeMove, undo, canUndo, canReplay, replay } = useGame({
     setup,
     saved,
     speed,
@@ -93,8 +95,8 @@ export function Table({ setup, saved, onTitle, onExit, onAgain }: TableProps) {
   const selection = useSelection(game);
   const hints = useHints({ game, tick, coaching, isMyMove: !!decision, onError: setMessage });
 
-  const act = (move: Move) => {
-    const verdict = makeMove(move);
+  const act = (move: Move, combat?: Action) => {
+    const verdict = makeMove(move, combat);
     if (!verdict.ok) return say(verdict.why);
     setMessage('');
     setPanelOpen(false);
@@ -277,7 +279,16 @@ export function Table({ setup, saved, onTitle, onExit, onAgain }: TableProps) {
           />
         )}
         {game.over && (
-          <GameOver canUndo={canUndo} undo={undoMove} onAgain={onAgain} onExit={onExit} onTitle={onTitle} />
+          <GameOver
+            record={record}
+            canReplay={canReplay}
+            replay={replay}
+            canUndo={canUndo}
+            undo={undoMove}
+            onAgain={onAgain}
+            onExit={onExit}
+            onTitle={onTitle}
+          />
         )}
       </div>
     </TableProvider>

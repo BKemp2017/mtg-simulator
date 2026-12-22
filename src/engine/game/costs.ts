@@ -18,7 +18,7 @@ import type { Card, Cost, Effect, Game, StackItem } from '../types.ts';
 import { ask } from './prompts.ts';
 import { asTargets } from './targets.ts';
 import { fireTriggers } from './triggers.ts';
-import { discard, move, putInGraveyard } from './zones.ts';
+import { countDiscard, discard, move, putInGraveyard } from './zones.ts';
 
 /** Taps lands and spends mana. Returns false, and changes nothing, if the cost can't be paid. */
 export function payMana(game: Game, playerId: number, cost: string[], x = 0, skip?: number): boolean {
@@ -152,6 +152,7 @@ export function payExtras(game: Game, playerId: number, cost: Cost, self: Card, 
   }
   if (cost.discard === -1) {
     move(game, self.id, 'graveyard');
+    countDiscard(game, playerId);
     fireTriggers(game, 'discards', { player: playerId, card: self });
   }
   game.version++;

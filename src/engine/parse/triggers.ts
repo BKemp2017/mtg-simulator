@@ -90,6 +90,7 @@ const EVENTS: [RegExp, (match: RegExpMatchArray) => Event | null][] = [
     /^(an? [^,]+?) deals combat damage to (?:a player|an opponent|one of your opponents)(?=,)/i,
     ([, who]) => eventFor('damagesPlayer', who, { combatOnly: true }),
   ],
+  [/^(an? [^,]+?) connives(?=,)/i, ([, who]) => eventFor('connives', who)],
   [/^you attack(?: with one or more creatures)?(?=,)/i, () => ({ on: 'youAttack' })],
   [
     /^(you|an opponent|a player) casts? (an?|another) (.*?)spell(?=,)/i,
@@ -101,6 +102,13 @@ const EVENTS: [RegExp, (match: RegExpMatchArray) => Event | null][] = [
   [/^you gain life(?=,)/i, () => ({ on: 'gainLife', turn: 'you' })],
   [/^(you|an opponent) draws? a card(?=,)/i, ([, who]) => ({ on: 'draws', turn: whoseTurn(who) })],
   [/^(you|an opponent) discards? a card(?=,)/i, ([, who]) => ({ on: 'discards', turn: whoseTurn(who) })],
+  [
+    /^(you|an opponent) discards? (an?|one or more) (.*?)cards?(?=,)/i,
+    ([, who, , what]) => {
+      const subject = what.trim() ? parseFilter(what.trim()) : {};
+      return subject && { on: 'discards', subject, turn: whoseTurn(who) };
+    },
+  ],
   [
     /^you sacrifice (an?|another) ([^,]+?)(?=,)/i,
     ([, article, what]) => eventFor('sacrificed', `${article} ${what}`, { it: 'self' }),
@@ -157,7 +165,7 @@ export function parseTriggers(line: string): Trigger[] | null {
     condition,
     combatOnly: !!event.combatOnly,
     ready,
-    batch: /^one or more/i.test(rest),
+    batch: /^(?:(?:you|an opponent) discards? )?one or more/i.test(rest),
   };
   return event.alsoOn ? [trigger, { ...trigger, on: event.alsoOn }] : [trigger];
 }

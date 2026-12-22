@@ -25,14 +25,24 @@ export function mainButton(table: TableTools): MainButton | null {
       return {
         label: attackers.length ? `Attack with ${attackers.length}` : 'Skip attack',
         red: attackers.length > 0,
-        press: () => act((game) => declareAttack(game, attackers)),
+        press: () =>
+          act((game) => declareAttack(game, attackers), {
+            type: 'attack',
+            label: 'Your attack',
+            attacks: attackers,
+          }),
       };
     }
     case 'block': {
       const pairs = Object.entries(blocks).map(([blocker, attacker]) => ({ blocker: +blocker, attacker }));
       return {
         label: pairs.length ? 'Confirm blocks' : 'No blocks',
-        press: () => act((game) => declareBlocks(game, ME, pairs)),
+        press: () =>
+          act((game) => declareBlocks(game, ME, pairs), {
+            type: 'block',
+            label: 'Your blocks',
+            blocks: pairs,
+          }),
       };
     }
     case 'prompt':

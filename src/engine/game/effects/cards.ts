@@ -1,6 +1,6 @@
 // Effects that move cards between zones: drawing, discarding, searching, returning.
-import { hasKeyword, lastKnownOf, matches, nameOf, statsOf } from '../../state.ts';
-import type { Game } from '../../types.ts';
+import { hasKeyword, isType, lastKnownOf, matches, nameOf, statsOf } from '../../state.ts';
+import type { Card, Game } from '../../types.ts';
 import { payMana } from '../costs.ts';
 import { say } from '../log.ts';
 import { ask } from '../prompts.ts';
@@ -9,7 +9,7 @@ import { asTargets } from '../targets.ts';
 import { fireTriggers } from '../triggers.ts';
 import { discard, drawCards, mill, move, putInGraveyard } from '../zones.ts';
 import type { EffectOf, EffectRun, Outcome } from './run.ts';
-import { resolveAmount } from './run.ts';
+import { affectedCards, plural, resolveAmount } from './run.ts';
 
 export function draw(run: EffectRun, effect: EffectOf<'draw'>) {
   drawCards(run.game, run.player.id, resolveAmount(run, effect.amount));
@@ -74,6 +74,57 @@ export function discardCards(run: EffectRun, effect: EffectOf<'discard'>): Outco
     for (const target of reply.targets ?? []) discard(game, player.id, target.id);
   }
   item.previousAmount += count;
+}
+
+/** 701.50a: draw, then discard. The creature gets a +1/+1 counter for each nonland card discarded. */
+export function connive(run: EffectRun, effect: EffectOf<'connive'>): Outcome {
+  const { game, item, reply } = run;
+  const creature = conniver(run, effect);
+  if (!creature) return;
+  const player = game.players[creature.controller];
+  if (player.seat === 'dummy' || player.seat === 'horde') return;
+  const amount = resolveAmount(run, effect.amount);
+  if (amount <= 0) return;
+  if (!reply) drawCards(game, player.id, amount);
+  const count = Math.min(amount, player.hand.length);
+  if (!reply && player.hand.length > count) {
+    const name = nameOf(game, creature.id);
+    ask(game, {
+      player: player.id,
+      kind: 'cards',
+      title: `${name} connives: discard ${count === 1 ? 'a card' : `${count} cards`}`,
+      text: `You drew first. For each card you discard that isn't a land, ${name} gets a +1/+1 counter.`,
+      source: creature.id,
+      options: asTargets(player.hand),
+      min: count,
+      max: count,
+      intent: 'lose',
+      op: 'connive',
+    });
+    return 'waiting';
+  }
+  const discarded = reply?.targets?.map((target) => target.id) ?? player.hand.slice();
+  const nonlands = discarded.filter((id) => !isType(game.cards[id], 'Land')).length;
+  for (const id of discarded) discard(game, player.id, id);
+  if (nonlands && creature.zone === 'battlefield') {
+    creature.counters['+1/+1'] = (creature.counters['+1/+1'] ?? 0) + nonlands;
+    say(
+      game,
+      player.id,
+      `${nameOf(game, creature.id)} connives and gets ${plural(nonlands, '+1/+1 counter')}.`,
+      creature.id,
+    );
+  }
+  item.previousAmount = nonlands;
+  fireTriggers(game, 'connives', { player: player.id, card: creature });
+}
+
+/** 701.50b: a creature that already left still connives, but a target that left is no longer legal. */
+function conniver(run: EffectRun, { to }: EffectOf<'connive'>): Card | undefined {
+  const [here] = affectedCards(run, to);
+  if (here || to.sel !== 'ref') return here;
+  if (to.ref === 'self') return run.source;
+  return to.ref === 'cause' ? run.game.cards[run.item.cause?.card ?? -1] : undefined;
 }
 
 export function sacrifice(run: EffectRun, effect: EffectOf<'sacrifice'>): Outcome {

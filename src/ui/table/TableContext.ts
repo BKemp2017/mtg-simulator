@@ -1,6 +1,7 @@
 // What every piece of the table can see and do, so it doesn't have to be passed down by hand.
 import type { MouseEvent } from 'react';
 import { createContext, useContext } from 'react';
+import type { Action } from '../../engine/ai.ts';
 import type { HandChange, Waiting } from '../../engine/game.ts';
 import type { Game, Prompt, Target } from '../../engine/types.ts';
 import type { Coaching } from '../prefs.ts';
@@ -44,7 +45,7 @@ export interface TableTools {
   isOutlined: (id: number) => boolean;
 
   /** Makes a move, or tells you why it can't be made. */
-  act: (move: Move) => void;
+  act: (move: Move, combat?: Action) => void;
   changeByHand: (change: HandChange) => void;
   toggleTarget: (target: Target) => void;
   playCard: (id: number, face?: number) => void;

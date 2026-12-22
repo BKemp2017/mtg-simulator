@@ -4,8 +4,12 @@ import { allRaw } from '../../engine/cards.ts';
 import type { Verdict } from '../../engine/game.ts';
 import { newGame, waiting } from '../../engine/game.ts';
 import { needsThought, smartAct } from '../../engine/sim.ts';
+import type { Action } from '../../engine/ai.ts';
+import type { GameRecord, Moment } from '../../engine/review.ts';
+import { newRecord, noteMove } from '../../engine/review.ts';
 import type { Game } from '../../engine/types.ts';
 import { cloneGame } from '../../engine/state.ts';
+import type { SavedGame } from '../resume.ts';
 import { clearGame, saveGame } from '../resume.ts';
 import type { Setup } from '../start.ts';
 import type { Effects, Snapshot } from './effects.ts';
@@ -25,17 +29,25 @@ export type Move = (game: Game) => Verdict | void;
 /** What a hard opponent decided. Null lets the simpler opponents pick for themselves. */
 type ComputerAction = Parameters<typeof smartAct>[1];
 
+/** An earlier point in the game that you can go back to. */
+interface Past {
+  game: Game;
+  record: GameRecord;
+}
+
 interface GameState {
   /** The engine changes this in place, so `tick` goes up to tell React something happened. */
   game: Game;
   tick: number;
-  history: Game[];
+  history: Past[];
+  /** Notes for the review at the end. */
+  record: GameRecord;
   effects: Effects;
 }
 
 interface Options {
   setup: Setup;
-  saved?: Game;
+  saved?: SavedGame;
   speed: Speed;
   /** Called after every change, including undo and the computer's moves. */
   onChange: () => void;
@@ -43,38 +55,53 @@ interface Options {
 
 export function useGame({ setup, saved, speed, onChange }: Options) {
   const [state, setState] = useState<GameState>(() => ({
-    game: saved ?? newGame(setup),
+    game: saved?.game ?? newGame(setup),
     tick: 0,
     history: [],
+    record: saved?.record ?? newRecord(),
     effects: NO_EFFECTS,
   }));
-  const { game, tick, history, effects } = state;
+  const { game, tick, history, record, effects } = state;
 
-  /** Redraws the table after the game changed. `undoTo` is a copy from before the change. */
-  const commit = (before: Snapshot, undoTo?: Game) => {
+  /** Redraws the table after the game changed. `undoTo` is only given for your own moves. */
+  const commit = (before: Snapshot, undoTo?: Past, record = state.record) => {
     const after = snapshot(game);
     setState((state) => ({
       game,
       tick: state.tick + 1,
       history: undoTo ? [...state.history, undoTo].slice(-MOST_UNDOS) : state.history,
+      record,
       effects: nextEffects(state.effects, before, after, state.tick + 1),
     }));
     onChange();
   };
 
-  const makeMove = (move: Move): Verdict => {
+  /** `combat` says what you declared, so the review can look at it later. */
+  const makeMove = (move: Move, combat?: Action): Verdict => {
     const copy = cloneGame(game);
     const verdict = move(game) ?? { ok: true };
-    if (verdict.ok) commit(snapshot(copy), copy);
+    if (verdict.ok) {
+      const nextRecord = noteMove(record, { before: copy, after: game, me: ME, combat });
+      commit(snapshot(copy), { game: copy, record }, nextRecord);
+    }
     return verdict;
   };
 
   const undo = () => {
-    const last = history.at(-1);
-    if (!last) return;
-    setState({ game: last, tick: tick + 1, history: history.slice(0, -1), effects: NO_EFFECTS });
+    if (history.length) goBackTo(history.length - 1);
+  };
+  const goBackTo = (index: number) => {
+    const { game, record } = history[index];
+    setState({ game, record, tick: tick + 1, history: history.slice(0, index), effects: NO_EFFECTS });
     onChange();
   };
+  /** Goes back to a moment from the review. Only the most recent moves are kept. */
+  const findMoment = ({ turn, test }: Moment) => {
+    const exact = history.findIndex((past) => past.game === test?.position);
+    return exact >= 0 ? exact : history.findIndex((past) => past.game.turn === turn);
+  };
+  const canReplay = (moment: Moment) => findMoment(moment) >= 0;
+  const replay = (moment: Moment) => goBackTo(findMoment(moment));
 
   const makeComputerMove = (action: ComputerAction) => {
     const before = snapshot(game);
@@ -87,10 +114,10 @@ export function useGame({ setup, saved, speed, onChange }: Options) {
   useEffect(() => {
     const yourMove = waiting(game)?.player === ME;
     if (game.over) clearGame();
-    else if (yourMove || game.turn === 0) saveGame(setup, game);
+    else if (yourMove || game.turn === 0) saveGame({ setup, game, record });
   }, [tick]);
 
-  return { game, tick, effects, makeMove, undo, canUndo: history.length > 0 };
+  return { game, tick, record, effects, makeMove, undo, canUndo: history.length > 0, canReplay, replay };
 }
 
 /** Everyone except you is played by the computer, one decision at a time. */

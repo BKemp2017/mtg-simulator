@@ -479,6 +479,66 @@ textarea {
   padding-left: 18px;
   color: var(--dim);
 }
+.end.reviewed {
+  width: min(680px, 100%);
+}
+.review {
+  display: grid;
+  gap: 14px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.review h3 {
+  margin: 0;
+}
+.review dl {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin: 0;
+}
+.review dl div {
+  background: var(--raise);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column-reverse;
+}
+.review dd {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 650;
+}
+.review dt {
+  color: var(--dim);
+  font-size: 13px;
+}
+.review ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.review ol li {
+  background: var(--raise);
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: grid;
+  gap: 5px;
+}
+.review ol .btn {
+  justify-self: start;
+  margin-top: 4px;
+}
+.review .effect {
+  color: var(--gold);
+}
+@media (max-width: 600px) {
+  .review dl {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
 .plopt {
   display: grid;
   place-items: center;

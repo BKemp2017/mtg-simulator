@@ -7,6 +7,7 @@ import { insertEffects } from './effects/insert.ts';
 import type { EffectOf } from './effects/run.ts';
 import { say } from './log.ts';
 import { ask } from './prompts.ts';
+import { random } from './random.ts';
 import { checkStateBasedActions } from './stateChecks.ts';
 import { chooseTargets, hasTargets, legalTargets, targetSpecOf } from './targets.ts';
 import { advance, beginTurn, offerWindow } from './turns.ts';
@@ -113,6 +114,15 @@ function chooseMode(game: Game, item: StackItem, index: number, effect: EffectOf
   const available = effect.modes.filter((mode) => hasTargets(game, mode.effects, item.controller, item.card));
   if (!available.length) {
     insertEffects(item, index, []);
+    return true;
+  }
+  const { discarded = 0 } = game.players[item.controller];
+  const byChance = effect.random === 'always' || (effect.random === 'unlessDiscarded' && !discarded);
+  if (byChance) {
+    const picked = available[Math.floor(random(game) * available.length)];
+    const text = picked.text.replace(/~/g, name).replace(/\.$/, '');
+    say(game, item.controller, `${name}, chosen at random: ${text}.`, item.card);
+    insertEffects(item, index, picked.effects);
     return true;
   }
   if (!item.answer) {

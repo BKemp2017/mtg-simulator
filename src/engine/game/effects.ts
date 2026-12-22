@@ -36,6 +36,7 @@ const HANDLERS: { [Op in Effect['op']]: (run: EffectRun, effect: EffectOf<Op>) =
   steal: onPermanents.gainControl,
   sacrificeIt: onPermanents.sacrificeIt,
   counters: onPermanents.addCounters,
+  connive: cards.connive,
   pump: onPermanents.pump,
   token: onPermanents.makeTokens,
   fight: onPermanents.fight,
