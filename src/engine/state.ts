@@ -1,12 +1,12 @@
 // Reading the board: characteristics, filters, counting. No mutation here.
 import type {
-  CardInst,
+  Card,
   Face,
   Filter,
   Game,
-  Lki,
+  LastKnown,
   ManaAbility,
-  Num,
+  Amount,
   Player,
   StackItem,
   Static,
@@ -14,83 +14,85 @@ import type {
 } from './types.ts';
 import { getDef } from './cards.ts';
 
-export const faceOf = (c: CardInst): Face => {
-  const d = getDef(c.def);
-  return d.faces[c.face] ?? d.faces[0];
+export const faceOf = (card: Card): Face => {
+  const definition = getDef(card.def);
+  return definition.faces[card.face] ?? definition.faces[0];
 };
-export const nameOf = (g: Game, id: number) => (g.cards[id] ? faceOf(g.cards[id]).name : 'a card');
-export const alive = (g: Game) => g.players.filter((p) => !p.lost);
-export const opps = (g: Game, p: number) => g.players.filter((q) => q.id !== p && !q.lost);
-export const isType = (c: CardInst, t: string) =>
-  (t === 'Creature' && c.crewed) || faceOf(c).types.includes(t);
-export const mvOf = (c: CardInst) => (c.token ? 0 : getDef(c.def).mv);
+export const nameOf = (game: Game, id: number) => (game.cards[id] ? faceOf(game.cards[id]).name : 'a card');
+export const livingPlayers = (game: Game) => game.players.filter((player) => !player.lost);
+export const opponents = (game: Game, playerId: number) =>
+  game.players.filter((player) => player.id !== playerId && !player.lost);
+export const isType = (card: Card, t: string) =>
+  (t === 'Creature' && card.crewed) || faceOf(card).types.includes(t);
+export const manaValueOf = (card: Card) => (card.token ? 0 : getDef(card.def).manaValue);
 
 export interface Stats {
-  p: number;
-  t: number;
-  kw: Set<string>;
-  pro: Set<string>;
+  power: number;
+  toughness: number;
+  keywords: Set<string>;
+  protection: Set<string>;
 }
 interface Board {
-  v: number;
+  version: number;
   stats: Map<number, Stats>;
-  statics: { src: CardInst; st: Static }[];
+  statics: { source: Card; ability: Static }[];
 }
 const cache = new WeakMap<Game, Board>();
-function board(g: Game): Board {
-  let b = cache.get(g);
-  if (b && b.v === g.v) return b;
-  b = { v: g.v, stats: new Map(), statics: [] };
-  for (const p of g.players)
-    for (const id of p.battlefield) {
-      const c = g.cards[id];
-      for (const st of faceOf(c).script.statics) b.statics.push({ src: c, st });
+function board(game: Game): Board {
+  let b = cache.get(game);
+  if (b && b.version === game.version) return b;
+  b = { version: game.version, stats: new Map(), statics: [] };
+  for (const player of game.players)
+    for (const id of player.battlefield) {
+      const card = game.cards[id];
+      for (const ability of faceOf(card).script.statics) b.statics.push({ source: card, ability });
     }
-  cache.set(g, b);
+  cache.set(game, b);
   return b;
 }
-export const statics = (g: Game) => board(g).statics;
+export const statics = (game: Game) => board(game).statics;
 
-export function stats(g: Game, c: CardInst): Stats {
-  const b = board(g);
-  const had = b.stats.get(c.id);
+export function statsOf(game: Game, card: Card): Stats {
+  const b = board(game);
+  const had = b.stats.get(card.id);
   if (had) return had;
-  const f = faceOf(c);
-  const s: Stats = {
-    p: f.p ?? 0,
-    t: f.t ?? 0,
-    kw: new Set(f.script.keywords),
-    pro: new Set(f.script.protection),
+  const face = faceOf(card);
+  const stats: Stats = {
+    power: face.power ?? 0,
+    toughness: face.toughness ?? 0,
+    keywords: new Set(face.script.keywords),
+    protection: new Set(face.script.protection),
   };
-  b.stats.set(c.id, s); // set first so a self-referencing count sees base values instead of recursing
-  for (const st of f.script.statics)
-    if (st.s === 'cdaPT') {
-      const n = numOf(g, st.n, c.ctrl, c);
-      if (st.p) s.p += n;
-      if (st.t) s.t += n;
+  b.stats.set(card.id, stats); // set first so a self-referencing count sees base values instead of recursing
+  for (const ability of face.script.statics)
+    if (ability.kind === 'setPowerToughness') {
+      const n = amountOf(game, ability.amount, card.controller, card);
+      if (ability.power) stats.power += n;
+      if (ability.toughness) stats.toughness += n;
     }
-  if (c.zone !== 'battlefield') return s;
-  for (const { src, st } of b.statics) {
-    if (st.s !== 'anthem') continue;
+  if (card.zone !== 'battlefield') return stats;
+  for (const { source, ability } of b.statics) {
+    if (ability.kind !== 'anthem') continue;
     const hit =
-      st.f === 'attached'
-        ? src.attached === c.id
-        : st.f === 'self'
-          ? src.id === c.id
-          : isTypeOk(c, st.f) && matches(g, c, st.f, src.ctrl, src.id, true);
+      ability.filter === 'attached'
+        ? source.attached === card.id
+        : ability.filter === 'self'
+          ? source.id === card.id
+          : couldApplyTo(card, ability.filter) &&
+            matches(game, card, ability.filter, source.controller, source.id, true);
     if (!hit) continue;
-    const a = numOf(g, st.p, src.ctrl, src),
-      t = numOf(g, st.t, src.ctrl, src);
-    s.p += st.neg?.[0] ? -a : a;
-    s.t += st.neg?.[1] ? -t : t;
-    addKw(s, st.kw);
+    const a = amountOf(game, ability.power, source.controller, source),
+      t = amountOf(game, ability.toughness, source.controller, source);
+    stats.power += ability.negative?.[0] ? -a : a;
+    stats.toughness += ability.negative?.[1] ? -t : t;
+    addKeywords(stats, ability.keywords);
   }
-  const n = (c.counters['+1/+1'] ?? 0) - (c.counters['-1/-1'] ?? 0);
-  s.p += c.tp + n;
-  s.t += c.tt + n;
-  addKw(s, c.tkw);
-  for (const k in c.counters) if (c.counters[k] > 0 && KEYWORD_COUNTERS.has(k)) s.kw.add(k); // 122.1b
-  return s;
+  const n = (card.counters['+1/+1'] ?? 0) - (card.counters['-1/-1'] ?? 0);
+  stats.power += card.tempPower + n;
+  stats.toughness += card.tempToughness + n;
+  addKeywords(stats, card.tempKeywords);
+  for (const k in card.counters) if (card.counters[k] > 0 && KEYWORD_COUNTERS.has(k)) stats.keywords.add(k); // 122.1b
+  return stats;
 }
 const KEYWORD_COUNTERS = new Set([
   'flying',
@@ -106,187 +108,219 @@ const KEYWORD_COUNTERS = new Set([
   'trample',
   'vigilance',
 ]);
-const isTypeOk = (c: CardInst, f: Filter) =>
-  f.types || f.subs || f.token !== undefined
-    ? isType(c, 'Creature') || !!f.types?.some((t) => isType(c, t))
+const couldApplyTo = (card: Card, filter: Filter) =>
+  filter.types || filter.subtypes || filter.token !== undefined
+    ? isType(card, 'Creature') || !!filter.types?.some((t) => isType(card, t))
     : true;
-const addKw = (s: Stats, kw: string[]) => {
+const addKeywords = (stats: Stats, kw: string[]) => {
   for (const k of kw)
-    if (k.startsWith('pro')) s.pro.add(k.slice(3));
-    else s.kw.add(k);
+    if (k.startsWith('pro')) stats.protection.add(k.slice(3));
+    else stats.keywords.add(k);
 };
-export const has = (g: Game, c: CardInst, k: string) => stats(g, c).kw.has(k);
-export const lkiOf = (g: Game, c: CardInst): Lki => {
-  const s = stats(g, c);
-  return { ctrl: c.ctrl, owner: c.owner, power: s.p, toughness: s.t, mv: mvOf(c) };
+export const hasKeyword = (game: Game, card: Card, k: string) => statsOf(game, card).keywords.has(k);
+export const lastKnownOf = (game: Game, card: Card): LastKnown => {
+  const stats = statsOf(game, card);
+  return {
+    controller: card.controller,
+    owner: card.owner,
+    power: stats.power,
+    toughness: stats.toughness,
+    manaValue: manaValueOf(card),
+  };
 };
 
 /** base=true skips checks that would need computed stats (used while computing them). */
-export function matches(g: Game, c: CardInst, f: Filter, you: number, src?: number, base = false): boolean {
-  const F = faceOf(c);
-  if (f.types && !(f.allTypes ? f.types.every((t) => isType(c, t)) : f.types.some((t) => isType(c, t))))
+export function matches(
+  game: Game,
+  card: Card,
+  filter: Filter,
+  you: number,
+  sourceId?: number,
+  base = false,
+): boolean {
+  const face = faceOf(card);
+  if (
+    filter.types &&
+    !(filter.allTypes
+      ? filter.types.every((t) => isType(card, t))
+      : filter.types.some((t) => isType(card, t)))
+  )
     return false;
-  if (f.notTypes?.some((t) => isType(c, t))) return false;
-  if (f.subs && !f.subs.some((s) => F.subs.includes(s))) return false;
-  if (f.notSubs?.some((s) => F.subs.includes(s))) return false;
-  if (f.supers && !f.supers.every((s) => F.supers.includes(s))) return false;
-  if (f.notSupers?.some((s) => F.supers.includes(s))) return false;
-  if (f.colors && !f.colors.some((s) => F.colors.includes(s))) return false;
-  if (f.notColors?.some((s) => F.colors.includes(s))) return false;
-  if (f.colorless && F.colors.length) return false;
-  if (f.ctrl === 'you' && c.ctrl !== you) return false;
-  if ((f.ctrl === 'opp' || f.ctrl === 'notyou') && c.ctrl === you) return false;
-  if (f.token !== undefined && c.token !== f.token) return false;
-  if (f.other && c.id === src) return false;
-  if (f.commander && !c.commander) return false;
-  if (f.tapped && !c.tapped) return false;
-  if (f.untapped && c.tapped) return false;
-  if (f.attacking || f.blocking)
-    if (!((f.attacking && c.attacking) || (f.blocking && c.blocking !== null))) return false;
-  if (f.minMv !== undefined && mvOf(c) < f.minMv) return false;
-  if (f.maxMv !== undefined && mvOf(c) > f.maxMv) return false;
-  if (f.kw || f.notKw) {
-    const k = base ? new Set([...F.script.keywords, ...c.tkw]) : stats(g, c).kw;
-    if (f.kw && !k.has(f.kw)) return false;
-    if (f.notKw && k.has(f.notKw)) return false;
+  if (filter.notTypes?.some((t) => isType(card, t))) return false;
+  if (filter.subtypes && !filter.subtypes.some((s) => face.subtypes.includes(s))) return false;
+  if (filter.notSubtypes?.some((s) => face.subtypes.includes(s))) return false;
+  if (filter.supertypes && !filter.supertypes.every((s) => face.supertypes.includes(s))) return false;
+  if (filter.notSupertypes?.some((s) => face.supertypes.includes(s))) return false;
+  if (filter.colors && !filter.colors.some((s) => face.colors.includes(s))) return false;
+  if (filter.notColors?.some((s) => face.colors.includes(s))) return false;
+  if (filter.colorless && face.colors.length) return false;
+  if (filter.controller === 'you' && card.controller !== you) return false;
+  if ((filter.controller === 'opponent' || filter.controller === 'notYou') && card.controller === you)
+    return false;
+  if (filter.token !== undefined && card.token !== filter.token) return false;
+  if (filter.other && card.id === sourceId) return false;
+  if (filter.commander && !card.commander) return false;
+  if (filter.tapped && !card.tapped) return false;
+  if (filter.untapped && card.tapped) return false;
+  if (filter.attacking || filter.blocking)
+    if (!((filter.attacking && card.attacking) || (filter.blocking && card.blocking !== null))) return false;
+  if (filter.minManaValue !== undefined && manaValueOf(card) < filter.minManaValue) return false;
+  if (filter.maxManaValue !== undefined && manaValueOf(card) > filter.maxManaValue) return false;
+  if (filter.keyword || filter.notKeyword) {
+    const k = base ? new Set([...face.script.keywords, ...card.tempKeywords]) : statsOf(game, card).keywords;
+    if (filter.keyword && !k.has(filter.keyword)) return false;
+    if (filter.notKeyword && k.has(filter.notKeyword)) return false;
   }
-  if (f.minPow !== undefined || f.maxPow !== undefined || f.maxTou !== undefined) {
-    const s = base ? { p: F.p ?? 0, t: F.t ?? 0 } : stats(g, c);
-    if (f.minPow !== undefined && s.p < f.minPow) return false;
-    if (f.maxPow !== undefined && s.p > f.maxPow) return false;
-    if (f.maxTou !== undefined && s.t > f.maxTou) return false;
+  if (filter.minPower !== undefined || filter.maxPower !== undefined || filter.maxToughness !== undefined) {
+    const s = base ? { power: face.power ?? 0, toughness: face.toughness ?? 0 } : statsOf(game, card);
+    if (filter.minPower !== undefined && s.power < filter.minPower) return false;
+    if (filter.maxPower !== undefined && s.power > filter.maxPower) return false;
+    if (filter.maxToughness !== undefined && s.toughness > filter.maxToughness) return false;
   }
   return true;
 }
-export const permanents = (g: Game): CardInst[] =>
-  g.players.flatMap((p) => p.battlefield.map((id) => g.cards[id]));
-export const countF = (g: Game, f: Filter, you: number, src?: number) => {
+export const permanents = (game: Game): Card[] =>
+  game.players.flatMap((player) => player.battlefield.map((id) => game.cards[id]));
+export const countMatching = (game: Game, filter: Filter, you: number, sourceId?: number) => {
   let n = 0;
-  for (const p of g.players)
-    for (const id of p.battlefield) if (matches(g, g.cards[id], f, you, src, true)) n++;
+  for (const player of game.players)
+    for (const id of player.battlefield) if (matches(game, game.cards[id], filter, you, sourceId, true)) n++;
   return n;
 };
 
-export function numOf(g: Game, n: Num, you: number, self?: CardInst, item?: StackItem): number {
-  switch (n.k) {
-    case 'n':
-      return n.v;
+export function amountOf(game: Game, amount: Amount, you: number, self?: Card, item?: StackItem): number {
+  switch (amount.kind) {
+    case 'number':
+      return amount.value;
     case 'x':
       return item?.x ?? 0;
-    case 'opps':
-      return opps(g, you).length;
-    case 'prev':
-      return item?.prev ?? 0;
+    case 'opponentCount':
+      return opponents(game, you).length;
+    case 'previous':
+      return item?.previousAmount ?? 0;
     case 'count': {
-      const P = g.players[you];
-      const c = n.zone
-        ? P[n.zone].filter((id) => matches(g, g.cards[id], n.f, you, undefined, true)).length
-        : countF(g, n.f, you, self?.id);
-      return c * (n.mul ?? 1);
+      const player = game.players[you];
+      const c = amount.zone
+        ? player[amount.zone].filter((id) =>
+            matches(game, game.cards[id], amount.filter, you, undefined, true),
+          ).length
+        : countMatching(game, amount.filter, you, self?.id);
+      return c * (amount.times ?? 1);
     }
     case 'stat': {
-      const pick = (l: Lki) => (n.s === 'power' ? l.power : n.s === 'toughness' ? l.toughness : l.mv);
-      if (n.of === 'target') {
-        if (item?.lki) return Math.max(0, pick(item.lki));
+      const pick = (lastKnown: LastKnown) =>
+        amount.stat === 'power'
+          ? lastKnown.power
+          : amount.stat === 'toughness'
+            ? lastKnown.toughness
+            : lastKnown.manaValue;
+      if (amount.of === 'target') {
+        if (item?.lastKnown) return Math.max(0, pick(item.lastKnown));
       }
       const id =
-        n.of === 'self'
+        amount.of === 'self'
           ? self?.id
-          : n.of === 'attached'
+          : amount.of === 'attached'
             ? self?.attached
-            : n.of === 'trig'
-              ? item?.trig?.card
-              : n.of === 'first'
-                ? item?.first?.[0]?.id
-                : item?.last?.[0]?.id;
-      const c = id != null ? g.cards[id] : undefined;
+            : amount.of === 'cause'
+              ? item?.cause?.card
+              : amount.of === 'first'
+                ? item?.firstTargets?.[0]?.id
+                : item?.lastTargets?.[0]?.id;
+      const card = id != null ? game.cards[id] : undefined;
       if (
-        (n.of === 'trig' || (n.of === 'self' && item?.trig?.card === self?.id)) &&
-        item?.trig?.lki &&
-        c?.zone !== 'battlefield'
+        (amount.of === 'cause' || (amount.of === 'self' && item?.cause?.card === self?.id)) &&
+        item?.cause?.lastKnown &&
+        card?.zone !== 'battlefield'
       )
-        return Math.max(0, pick(item.trig.lki));
-      return c ? Math.max(0, pick(lkiOf(g, c))) : 0;
+        return Math.max(0, pick(item.cause.lastKnown));
+      return card ? Math.max(0, pick(lastKnownOf(game, card))) : 0;
     }
   }
 }
 
-export const sameTarget = (a: Target, b: Target) => a.t === b.t && a.id === b.id;
+export const sameTarget = (a: Target, b: Target) => a.kind === b.kind && a.id === b.id;
 
-export function canAttack(g: Game, c: CardInst): boolean {
-  if (!isType(c, 'Creature') || c.tapped) return false;
-  const k = stats(g, c).kw;
-  return !(k.has('defender') || k.has('pacified') || (c.sick && !k.has('haste')));
+export function canAttack(game: Game, card: Card): boolean {
+  if (!isType(card, 'Creature') || card.tapped) return false;
+  const k = statsOf(game, card).keywords;
+  return !(k.has('defender') || k.has('pacified') || (card.summoningSick && !k.has('haste')));
 }
-export function canBlock(g: Game, b: CardInst, a: CardInst): boolean {
+export function canBlock(game: Game, b: Card, a: Card): boolean {
   if (!isType(b, 'Creature') || b.tapped) return false;
-  const B = stats(g, b),
-    A = stats(g, a);
-  const bf = faceOf(b),
-    af = faceOf(a);
-  if (B.kw.has('cantblock') || B.kw.has('pacified') || A.kw.has('unblockable')) return false;
-  if (A.kw.has('flying') && !B.kw.has('flying') && !B.kw.has('reach')) return false;
-  if (B.kw.has('blockfly') && !A.kw.has('flying')) return false;
-  if (A.kw.has('fear') && !(bf.colors.includes('B') || isType(b, 'Artifact'))) return false;
-  if (A.kw.has('intimidate') && !(isType(b, 'Artifact') || bf.colors.some((c) => af.colors.includes(c))))
+  const stats = statsOf(game, b),
+    size = statsOf(game, a);
+  const face = faceOf(b),
+    cardFace = faceOf(a);
+  if (stats.keywords.has('cantblock') || stats.keywords.has('pacified') || size.keywords.has('unblockable'))
+    return false;
+  if (size.keywords.has('flying') && !stats.keywords.has('flying') && !stats.keywords.has('reach'))
+    return false;
+  if (stats.keywords.has('blockfly') && !size.keywords.has('flying')) return false;
+  if (size.keywords.has('fear') && !(face.colors.includes('B') || isType(b, 'Artifact'))) return false;
+  if (
+    size.keywords.has('intimidate') &&
+    !(isType(b, 'Artifact') || face.colors.some((c) => cardFace.colors.includes(c)))
+  )
     return false;
   for (const l of ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'])
     if (
-      A.kw.has(`${l.toLowerCase()}walk`) &&
-      g.players[b.ctrl].battlefield.some((id) => faceOf(g.cards[id]).subs.includes(l))
+      size.keywords.has(`${l.toLowerCase()}walk`) &&
+      game.players[b.controller].battlefield.some((id) => faceOf(game.cards[id]).subtypes.includes(l))
     )
       return false;
-  return !bf.colors.some((c) => A.pro.has(c));
+  return !face.colors.some((c) => size.protection.has(c));
 }
-export const defenderPlayer = (g: Game, d: Target): number =>
-  d.t === 'player' ? d.id : (g.cards[d.id]?.ctrl ?? 0);
+export const defenderPlayer = (game: Game, target: Target): number =>
+  target.kind === 'player' ? target.id : (game.cards[target.id]?.controller ?? 0);
 /** Is an "Activate only if you control…" mana ability switched on right now? */
-export const manaOn = (g: Game, c: CardInst, a: ManaAbility) =>
-  !a.need || countF(g, a.need.f, c.ctrl, c.id) >= a.need.min;
-export const attackers = (g: Game) => permanents(g).filter((c) => c.attacking);
+export const manaAbilityUsable = (game: Game, card: Card, ability: ManaAbility) =>
+  !ability.requires ||
+  countMatching(game, ability.requires.filter, card.controller, card.id) >= ability.requires.min;
+export const attackers = (game: Game) => permanents(game).filter((card) => card.attacking);
 
-export function cloneGame(g: Game): Game {
-  const cards: Record<number, CardInst> = {};
-  for (const k in g.cards) {
-    const c = g.cards[k];
+export function cloneGame(game: Game): Game {
+  const cards: Record<number, Card> = {};
+  for (const k in game.cards) {
+    const card = game.cards[k];
     cards[k] = {
-      ...c,
-      counters: { ...c.counters },
-      tkw: c.tkw.slice(),
-      used: c.used.slice(),
-      ...(c.spent && { spent: c.spent.slice() }),
+      ...card,
+      counters: { ...card.counters },
+      tempKeywords: card.tempKeywords.slice(),
+      usedAbilities: card.usedAbilities.slice(),
+      ...(card.spentAbilities && { spentAbilities: card.spentAbilities.slice() }),
     };
   }
-  const it = (s: StackItem): StackItem => ({
-    ...s,
-    effects: s.effects.slice(),
-    targets: s.targets.slice(),
-    asked: s.asked.slice(),
-    last: s.last.slice(),
-    first: s.first.slice(),
+  const item = (entry: StackItem): StackItem => ({
+    ...entry,
+    effects: entry.effects.slice(),
+    targets: entry.targets.slice(),
+    asked: entry.asked.slice(),
+    lastTargets: entry.lastTargets.slice(),
+    firstTargets: entry.firstTargets.slice(),
   });
-  const pl = (p: Player): Player => ({
-    ...p,
-    library: p.library.slice(),
-    hand: p.hand.slice(),
-    battlefield: p.battlefield.slice(),
-    graveyard: p.graveyard.slice(),
-    exile: p.exile.slice(),
-    command: p.command.slice(),
-    pool: { ...p.pool },
-    cast: { ...p.cast },
-    cmdDmg: { ...p.cmdDmg },
-    counters: { ...p.counters },
+  const pl = (player: Player): Player => ({
+    ...player,
+    library: player.library.slice(),
+    hand: player.hand.slice(),
+    battlefield: player.battlefield.slice(),
+    graveyard: player.graveyard.slice(),
+    exile: player.exile.slice(),
+    command: player.command.slice(),
+    manaPool: { ...player.manaPool },
+    timesCast: { ...player.timesCast },
+    commanderDamage: { ...player.commanderDamage },
+    counters: { ...player.counters },
   });
   return {
-    ...g,
+    ...game,
     cards,
-    players: g.players.map(pl),
-    stack: g.stack.map(it),
-    triggers: g.triggers.map(it),
-    pending: g.pending && { ...g.pending },
-    blocksLeft: g.blocksLeft.slice(),
-    asked: g.asked.slice(),
-    log: g.log.slice(),
+    players: game.players.map(pl),
+    stack: game.stack.map(item),
+    triggers: game.triggers.map(item),
+    pending: game.pending && { ...game.pending },
+    blocksLeft: game.blocksLeft.slice(),
+    asked: game.asked.slice(),
+    log: game.log.slice(),
   };
 }

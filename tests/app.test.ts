@@ -21,7 +21,7 @@ import {
   lastMode,
   setHero,
 } from '../src/ui/start.ts';
-import { newGame, next, waiting } from '../src/engine/game.ts';
+import { newGame, endMainPhase, waiting } from '../src/engine/game.ts';
 import { autoAct } from '../src/engine/ai.ts';
 import { bear, card, cmd, game, mountain } from './helpers.ts';
 
@@ -163,24 +163,24 @@ describe('saved game', () => {
     });
   });
   it('comes back exactly as it was', () => {
-    const g = game('dummy');
-    g.players[0].counters.energy = 2;
-    g.players[0].life = 33;
-    saveGame({ mode: 'goldfish' } as never, g);
+    const state = game('dummy');
+    state.players[0].counters.energy = 2;
+    state.players[0].life = 33;
+    saveGame({ mode: 'goldfish' } as never, state);
     const s = savedGame()!;
-    expect(s.game.players).toEqual(g.players);
-    expect(waiting(s.game)).toEqual(waiting(g));
-    next(s.game);
-    next(g);
-    expect(s.game.phase).toBe(g.phase);
+    expect(s.game.players).toEqual(state.players);
+    expect(waiting(s.game)).toEqual(waiting(state));
+    endMainPhase(s.game);
+    endMainPhase(state);
+    expect(s.game.phase).toBe(state.phase);
   });
   it('forgets finished, cleared and damaged games', () => {
-    const g = game('dummy');
-    saveGame({} as never, g);
+    const state = game('dummy');
+    saveGame({} as never, state);
     clearGame();
     expect(savedGame()).toBeNull();
-    g.over = true;
-    saveGame({} as never, g);
+    state.over = true;
+    saveGame({} as never, state);
     expect(savedGame()).toBeNull();
     localStorage.setItem('commander-trainer.game.v2', '{oops');
     expect(savedGame()).toBeNull();
@@ -221,18 +221,18 @@ describe('saved game', () => {
           { n: 40, def: mountain },
         ],
       } as never;
-      const s = await buildGame({
+      const setup = await buildGame({
         deck,
         mode,
         level: 'easy',
         decks: allDecks(),
         foes: ['green', 'red', 'white'],
       });
-      const seats = (s as unknown as { seats: never[] }).seats;
+      const seats = (setup as unknown as { seats: never[] }).seats;
       expect(seats).toHaveLength({ goldfish: 2, horde: 2, duel: 2, pod: 4 }[mode]);
-      const g = newGame({ mode, seats, seed: 9 });
-      for (let i = 0; i < 6000 && !g.over; i++) autoAct(g);
-      expect(g.over).toBe(true);
+      const game = newGame({ mode, seats, seed: 9 });
+      for (let i = 0; i < 6000 && !game.over; i++) autoAct(game);
+      expect(game.over).toBe(true);
       vi.unstubAllGlobals();
     });
 });

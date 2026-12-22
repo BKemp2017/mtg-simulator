@@ -8,10 +8,10 @@ const LEVEL = { easy: 'Easy', normal: 'Medium', hard: 'Hard' };
 function lastTime(): string {
   const decks = allDecks();
   const me = lastDeck(decks).name.split(',')[0],
-    m = lastMode();
-  if (m === 'goldfish') return `${me}, goldfish practice`;
+    mode = lastMode();
+  if (mode === 'goldfish') return `${me}, goldfish practice`;
   const foes = lastFoes().map((_, i, f) => foeDeck(decks, f, i).name.split(',')[0]);
-  return `${me} against ${m === 'horde' ? 'the horde' : m === 'duel' ? foes[0] : `${foes[0]}, ${foes[1]} and ${foes[2]}`}, ${LEVEL[lastLevel()]}`;
+  return `${me} against ${mode === 'horde' ? 'the horde' : mode === 'duel' ? foes[0] : `${foes[0]}, ${foes[1]} and ${foes[2]}`}, ${LEVEL[lastLevel()]}`;
 }
 interface Status {
   checkedAgainst: string;

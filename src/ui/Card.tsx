@@ -35,37 +35,40 @@ export function CardImage({
   face?: number;
   size?: 'normal' | 'large';
 }) {
-  const d = typeof def === 'string' ? getDef(def) : def;
+  const definition = typeof def === 'string' ? getDef(def) : def;
   useSyncExternalStore(onTokens, tokenCount);
   useEffect(() => {
-    if (d.id.startsWith('tok:')) wantToken(d.id);
-  }, [d.id]);
-  const url = imageUrl(d, face, size);
+    if (definition.id.startsWith('tok:')) wantToken(definition.id);
+  }, [definition.id]);
+  const url = imageUrl(definition, face, size);
   const [bad, setBad] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
-  const f = d.faces[face] ?? d.faces[0];
+  const cardFace = definition.faces[face] ?? definition.faces[0];
   return (
-    <span className="ci" data-colors={f.colors.join('') || 'C'}>
+    <span className="ci" data-colors={cardFace.colors.join('') || 'C'}>
       {(!url || ok !== url) && (
         <span
           className="proxy"
           style={
-            { '--c': PIP[f.colors[0] ?? 'C'], '--c2': PIP[f.colors.at(-1) ?? 'C'] } as React.CSSProperties
+            {
+              '--c': PIP[cardFace.colors[0] ?? 'C'],
+              '--c2': PIP[cardFace.colors.at(-1) ?? 'C'],
+            } as React.CSSProperties
           }
         >
           <span className="ph">
-            <b>{f.name}</b>
-            <Pips cost={f.cost} />
+            <b>{cardFace.name}</b>
+            <Pips cost={cardFace.cost} />
           </span>
-          <span className="pt">{f.typeLine}</span>
-          <span className="px">{f.text}</span>
-          {f.ptText && <span className="pp">{f.ptText}</span>}
+          <span className="pt">{cardFace.typeLine}</span>
+          <span className="px">{cardFace.text}</span>
+          {cardFace.powerToughness && <span className="pp">{cardFace.powerToughness}</span>}
         </span>
       )}
       {url && bad !== url && (
         <img
           src={url}
-          alt={f.name}
+          alt={cardFace.name}
           draggable={false}
           onLoad={() => setOk(url)}
           onError={() => setBad(url)}

@@ -1,6 +1,15 @@
 import { expect } from 'vitest';
 import { autoAct } from '../src/engine/ai.ts';
-import { answer, declareAttack, make, move, newGame, next, pump, waiting } from '../src/engine/game.ts';
+import {
+  answer,
+  declareAttack,
+  createCard,
+  move,
+  newGame,
+  endMainPhase,
+  pump,
+  waiting,
+} from '../src/engine/game.ts';
 import type { Game, Mode, RawCard } from '../src/engine/types.ts';
 import { define } from '../src/engine/cards.ts';
 let k = 0;
@@ -49,43 +58,43 @@ export function game(other: 'ai' | 'dummy' | 'human' = 'ai', mode: Mode = 'duel'
     commanders: s === 'dummy' ? [] : [cmd],
     cards: s === 'dummy' ? [] : Array(40).fill(filler),
   });
-  const g = newGame({ mode, seats: [seat('Me', 'human'), seat('Them', other)], seed: 7 });
-  while (g.pending?.kind === 'mulligan') answer(g, { yes: true });
-  g.asked = [];
-  for (const p of g.players) {
-    for (const id of p.hand.slice()) move(g, id, 'library');
+  const game = newGame({ mode, seats: [seat('Me', 'human'), seat('Them', other)], seed: 7 });
+  while (game.pending?.kind === 'mulligan') answer(game, { yes: true });
+  game.asked = [];
+  for (const player of game.players) {
+    for (const id of player.hand.slice()) move(game, id, 'library');
   }
-  expect(g.phase).toBe('main1');
-  return g;
+  expect(game.phase).toBe('main1');
+  return game;
 }
-export const put = (g: Game, def: string, p = 0, sick = false) => {
-  const c = make(g, def, p, 'gone');
-  c.zone = 'stack';
-  move(g, c.id, 'battlefield', { ctrl: p });
-  c.sick = sick;
-  if (!g.pending) pump(g);
-  return c;
+export const put = (game: Game, def: string, playerId = 0, sick = false) => {
+  const card = createCard(game, def, playerId, 'gone');
+  card.zone = 'stack';
+  move(game, card.id, 'battlefield', { ctrl: playerId });
+  card.summoningSick = sick;
+  if (!game.pending) pump(game);
+  return card;
 };
-export const hand = (g: Game, def: string, p = 0) => {
-  const c = make(g, def, p, 'hand');
-  g.players[p].hand.push(c.id);
-  return c;
+export const hand = (game: Game, def: string, playerId = 0) => {
+  const card = createCard(game, def, playerId, 'hand');
+  game.players[playerId].hand.push(card.id);
+  return card;
 };
-export const lands = (g: Game, n: number, def = mountain, p = 0) => {
-  for (let i = 0; i < n; i++) put(g, def, p);
+export const lands = (game: Game, n: number, def = mountain, playerId = 0) => {
+  for (let i = 0; i < n; i++) put(game, def, playerId);
 };
-export const swing = (g: Game, ids: number[]) => {
-  next(g);
+export const swing = (game: Game, ids: number[]) => {
+  endMainPhase(game);
   declareAttack(
-    g,
-    ids.map((id) => ({ id, def: { t: 'player', id: 1 } })),
+    game,
+    ids.map((id) => ({ id, def: { kind: 'player', id: 1 } })),
   );
 };
-export const settle = (g: Game) => {
+export const settle = (game: Game) => {
   for (
     let i = 0;
-    i < 50 && waiting(g) && (waiting(g)!.kind === 'prompt' || waiting(g)!.kind === 'block');
+    i < 50 && waiting(game) && (waiting(game)!.kind === 'prompt' || waiting(game)!.kind === 'block');
     i++
   )
-    autoAct(g);
+    autoAct(game);
 };

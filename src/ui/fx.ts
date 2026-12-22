@@ -21,21 +21,21 @@ interface Snap {
   shuffles: number[];
 }
 const KEEP = 1300;
-const snap = (g: Game, tick: number): Snap => ({
+const snap = (game: Game, tick: number): Snap => ({
   tick,
-  field: new Set(g.players.flatMap((p) => p.battlefield)),
-  hand: new Set(g.players[0].hand),
-  life: g.players.map((p) => (p.seat === 'horde' ? p.library.length : p.life)),
-  shuffles: g.players.map((p) => p.shuffles),
+  field: new Set(game.players.flatMap((player) => player.battlefield)),
+  hand: new Set(game.players[0].hand),
+  life: game.players.map((player) => (player.seat === 'horde' ? player.library.length : player.life)),
+  shuffles: game.players.map((player) => player.shuffles),
 });
 
 /** `still` is set for changes that shouldn't animate, such as undo. */
-export function useFx(g: Game, tick: number, still: React.RefObject<boolean>): Fx {
+export function useFx(game: Game, tick: number, still: React.RefObject<boolean>): Fx {
   const last = useRef<Snap | null>(null);
   const fx = useRef<Fx>({ arrive: new Map(), floats: [], shuffled: new Set() });
   if (last.current?.tick !== tick) {
     const a = last.current,
-      b = snap(g, tick);
+      b = snap(game, tick);
     last.current = b;
     const now = Date.now();
     const f = fx.current;
@@ -50,13 +50,14 @@ export function useFx(g: Game, tick: number, still: React.RefObject<boolean>): F
     i = 0;
     for (const id of b.hand) if (!a.hand.has(id)) arrive.set(id, { stamp: tick, i: i++, at: now });
     const floats = f.floats.filter((x) => now - x.at < KEEP);
-    b.life.forEach((n, p) => {
-      if (n !== a.life[p]) floats.push({ key: `${tick}-${p}`, p, n: n - a.life[p], at: now });
+    b.life.forEach((n, playerId) => {
+      if (n !== a.life[playerId])
+        floats.push({ key: `${tick}-${playerId}`, p: playerId, n: n - a.life[playerId], at: now });
     });
     fx.current = {
       arrive,
       floats,
-      shuffled: new Set(b.shuffles.flatMap((n, p) => (n > a.shuffles[p] ? [p] : []))),
+      shuffled: new Set(b.shuffles.flatMap((n, playerId) => (n > a.shuffles[playerId] ? [playerId] : []))),
     };
   }
   return fx.current;

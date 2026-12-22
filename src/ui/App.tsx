@@ -12,7 +12,7 @@ type Screen =
   | { at: 'game'; s: Setup; n: number; saved?: Game };
 export function App() {
   const [on, go] = useState<Screen>({ at: 'title' });
-  const start = (s: Setup) => go({ at: 'game', s, n: Date.now() });
+  const start = (setup: Setup) => go({ at: 'game', s: setup, n: Date.now() });
   const resume = () => {
     const v = savedGame();
     if (v) go({ at: 'game', s: v.setup, n: Date.now(), saved: v.game });

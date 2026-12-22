@@ -31,7 +31,7 @@ const read = (k: string) => {
 };
 
 export const allDecks = () => [...savedDecks(), ...BUILTIN];
-export const lastDeck = (decks: SavedDeck[]) => decks.find((d) => d.id === read('deck')) ?? decks[0];
+export const lastDeck = (decks: SavedDeck[]) => decks.find((saved) => saved.id === read('deck')) ?? decks[0];
 export const lastMode = () => getPref<Mode>('mode', ['goldfish', 'horde', 'duel', 'pod'], 'goldfish');
 export const lastLevel = () => getPref<Difficulty>('difficulty', ['easy', 'normal', 'hard'], 'easy');
 export const lastFoes = () => {
@@ -39,7 +39,7 @@ export const lastFoes = () => {
   return FOES.map((f, i) => v[i] || f);
 };
 export const foeDeck = (decks: SavedDeck[], foes: string[], i: number) =>
-  decks.find((d) => d.id === foes[i]) ?? BUILTIN.find((d) => d.id === FOES[i])!;
+  decks.find((saved) => saved.id === foes[i]) ?? BUILTIN.find((saved) => saved.id === FOES[i])!;
 
 /** The commander on the title screen. Nothing is stored until you've played or added a deck. */
 export interface Hero {
@@ -55,10 +55,13 @@ export const getHero = (): Hero | null => {
     return null;
   }
 };
-export function setHero(d: Deck) {
-  if (!d.commanders.length) return;
-  const c = getDef(d.commanders[0]);
-  setPref('hero', JSON.stringify({ id: c.id, name: c.faces[0].name, artist: c.raw.artist }));
+export function setHero(deck: Deck) {
+  if (!deck.commanders.length) return;
+  const definition = getDef(deck.commanders[0]);
+  setPref(
+    'hero',
+    JSON.stringify({ id: definition.id, name: definition.faces[0].name, artist: definition.raw.artist }),
+  );
 }
 
 export async function buildGame(o: {
@@ -80,19 +83,19 @@ export async function buildGame(o: {
       seat: 'horde',
       commanders: [],
       cards: hordeDeck(
-        cards.filter((c): c is RawCard => !!c),
+        cards.filter((raw): raw is RawCard => !!raw),
         level,
       ),
     });
   }
   if (mode === 'duel' || mode === 'pod')
     for (const i of mode === 'duel' ? [0] : [0, 1, 2]) {
-      const s = foeDeck(o.decks, o.foes, i);
-      const d = await loadDeck(s);
-      if (!d.commanders.length) throw new Error(`${s.name} has no commander.`);
+      const saved = foeDeck(o.decks, o.foes, i);
+      const d = await loadDeck(saved);
+      if (!d.commanders.length) throw new Error(`${saved.name} has no commander.`);
       const base = getDef(d.commanders[0]).name.split(/[,/]/)[0].trim();
       let name = base;
-      for (let k = 2; seats.some((x) => x.name === name); k++) name = `${base} ${k}`;
+      for (let k = 2; seats.some((seat) => seat.name === name); k++) name = `${base} ${k}`;
       seats.push({ name, seat: 'ai', commanders: d.commanders, cards: deckCards(d) });
     }
   setHero(deck);

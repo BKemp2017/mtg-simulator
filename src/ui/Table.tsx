@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { CardInst, Game, Player, Target, TokenSpec } from '../engine/types.ts';
+import type { Card, Game, Player, Target, TokenSpec } from '../engine/types.ts';
 import { allRaw, getDef } from '../engine/cards.ts';
-import type { Manual, Why } from '../engine/game.ts';
+import type { HandChange, Verdict } from '../engine/game.ts';
 import {
   abilitiesOf,
   activate,
@@ -10,12 +10,12 @@ import {
   canCast,
   canPlayLand,
   cast,
-  costOf,
+  manaCostOf,
   declareAttack,
   declareBlocks,
-  manual,
+  changeByHand,
   newGame,
-  next,
+  endMainPhase,
   playLand,
   tapMana,
   waiting,
@@ -32,13 +32,13 @@ import {
   cloneGame,
   defenderPlayer,
   faceOf,
-  manaOn,
+  manaAbilityUsable,
   isType,
   nameOf,
-  opps,
+  opponents,
   permanents,
   sameTarget,
-  stats,
+  statsOf,
 } from '../engine/state.ts';
 import type { SimResult } from '../engine/sim.ts';
 import { hintFor, keywordsIn, PHASES, rightNow } from '../engine/teach.ts';
@@ -73,15 +73,15 @@ export function Table({
   onExit: () => void;
   onAgain: () => void;
 }) {
-  const [g0] = useState(() => saved ?? newGame(setup));
+  const [state] = useState(() => saved ?? newGame(setup));
   const phone = usePhone();
   const [panel, setPanel] = useState(false);
-  const game = useRef<Game>(g0);
-  const g = game.current;
+  const game = useRef<Game>(state);
+  const current = game.current;
   const [tick, setTick] = useState(0);
   const history = useRef<Game[]>([]);
   const me = 0;
-  const P = g.players[me];
+  const player = current.players[me];
   const [menu, setMenu] = useState<Menu | null>(null);
   const [zoom, setZoom] = useState<Zoom | null>(null);
   const [toast, setToast] = useState('');
@@ -102,9 +102,9 @@ export function Table({
   const [xAsk, setXAsk] = useState<{ id: number; face: number; i?: number; max: number } | null>(null);
   const [tokenFor, setTokenFor] = useState<number | null>(null);
   const [peek, setPeek] = useState(false);
-  const w = waiting(g);
+  const w = waiting(current);
   const mine = w?.player === me;
-  const q = mine && w?.kind === 'prompt' ? g.pending : null;
+  const prompt = mine && w?.kind === 'prompt' ? current.pending : null;
   const canUndo = history.current.length > 0;
 
   const stopSim = () => {
@@ -125,7 +125,7 @@ export function Table({
     setZoom(null);
     setTick((t) => t + 1);
   };
-  const act = useCallback((fn: (g: Game) => Why | void) => {
+  const act = useCallback((fn: (g: Game) => Verdict | void) => {
     const before = cloneGame(game.current);
     const r = fn(game.current);
     if (r && !r.ok) {
@@ -140,7 +140,7 @@ export function Table({
     fresh();
   }, []);
   const still = useRef(false);
-  const fx = useFx(g, tick, still);
+  const fx = useFx(current, tick, still);
   const undo = () => {
     const b = history.current.pop();
     if (b) {
@@ -200,7 +200,7 @@ export function Table({
   }, [tick, speed]);
   useEffect(() => {
     if (game.current.over) clearGame();
-    else if (mine || g.turn === 0) saveGame(setup, game.current);
+    else if (mine || current.turn === 0) saveGame(setup, game.current);
   }, [tick]);
   useEffect(() => {
     if (!phone || !navigator.wakeLock) return;
@@ -222,123 +222,126 @@ export function Table({
     };
   }, [phone]);
 
-  const foes = g.players.filter((p) => p.id !== me);
-  const living = opps(g, me);
+  const foes = current.players.filter((rival) => rival.id !== me);
+  const living = opponents(current, me);
   const aimAt: Target =
     aim &&
-    (aim.t === 'player' ? living.some((p) => p.id === aim.id) : g.cards[aim.id]?.zone === 'battlefield')
+    (aim.kind === 'player'
+      ? living.some((rival) => rival.id === aim.id)
+      : current.cards[aim.id]?.zone === 'battlefield')
       ? aim
-      : { t: 'player', id: living[0]?.id ?? 1 };
-  const aimTo = (t: Target) => {
-    setAim(t);
-    setAtk(Object.fromEntries(Object.keys(atk).map((k) => [k, t])));
+      : { kind: 'player', id: living[0]?.id ?? 1 };
+  const aimTo = (target: Target) => {
+    setAim(target);
+    setAtk(Object.fromEntries(Object.keys(atk).map((k) => [k, target])));
   };
-  const hint = useMemo(() => (level ? hintFor(g, me) : null), [level, tick]);
-  const now = rightNow(g, me);
-  const opts = q?.options ?? [];
+  const hint = useMemo(() => (level ? hintFor(current, me) : null), [level, tick]);
+  const now = rightNow(current, me);
+  const opts = prompt?.options ?? [];
   const onTable =
-    q?.kind === 'target' && opts.every((o) => o.t !== 'card' || g.cards[o.id].zone === 'battlefield');
-  const isOpt = (t: Target) => onTable && opts.some((o) => sameTarget(o, t));
-  const submit = (ts: Target[]) => act((s) => answer(s, { targets: ts }));
-  const toggle = (t: Target) => {
-    if (!q) return;
-    if (q.max === 1) {
-      if (onTable) return submit([t]);
-      return setPicked(picked.some((p) => sameTarget(p, t)) ? [] : [t]);
+    prompt?.kind === 'target' &&
+    opts.every((target) => target.kind !== 'card' || current.cards[target.id].zone === 'battlefield');
+  const isOpt = (target: Target) => onTable && opts.some((option) => sameTarget(option, target));
+  const submit = (targets: Target[]) => act((game) => answer(game, { targets }));
+  const toggle = (target: Target) => {
+    if (!prompt) return;
+    if (prompt.max === 1) {
+      if (onTable) return submit([target]);
+      return setPicked(picked.some((option) => sameTarget(option, target)) ? [] : [target]);
     }
     setPicked(
-      picked.some((p) => sameTarget(p, t))
-        ? picked.filter((p) => !sameTarget(p, t))
-        : picked.length < q.max
-          ? [...picked, t]
+      picked.some((option) => sameTarget(option, target))
+        ? picked.filter((option) => !sameTarget(option, target))
+        : picked.length < prompt.max
+          ? [...picked, target]
           : picked,
     );
   };
 
   // ---- acting on a card ----
   const maxX = (id: number, face: number, cost?: string[]) => {
-    const c = cost ?? costOf(g, me, g.cards[id], face);
+    const c = cost ?? manaCostOf(current, me, current.cards[id], face);
     let x = 0;
-    while (x < 50 && planMana(g, me, c, x + 1)) x++;
+    while (x < 50 && planMana(current, me, c, x + 1)) x++;
     return x;
   };
   const play = (id: number, face = 0) => {
-    const F = getDef(g.cards[id].def).faces[face];
-    if (F.types.includes('Land')) return act((s) => playLand(s, me, id, face));
-    const ok = canCast(g, me, id, face);
+    const cardFace = getDef(current.cards[id].def).faces[face];
+    if (cardFace.types.includes('Land')) return act((game) => playLand(game, me, id, face));
+    const ok = canCast(current, me, id, face);
     if (!ok.ok) {
       setToast(ok.why);
       setMenu(null);
       return;
     }
-    if (F.cost.includes('X')) {
+    if (cardFace.cost.includes('X')) {
       setMenu(null);
       setXAsk({ id, face, max: maxX(id, face) });
       return;
     }
-    act((s) => cast(s, me, id, { face }));
+    act((game) => cast(game, me, id, { face }));
   };
   const use = (id: number, i: number) => {
-    const a = faceOf(g.cards[id]).script.activated[i];
+    const a = faceOf(current.cards[id]).script.activated[i];
     if (a.cost.mana.includes('X')) {
       setMenu(null);
       setXAsk({ id, face: 0, i, max: maxX(id, 0, a.cost.mana) });
       return;
     }
-    act((s) => activate(s, me, id, i));
+    act((game) => activate(game, me, id, i));
   };
   const click = (id: number, e: React.MouseEvent) => {
-    const c = g.cards[id];
-    const t: Target = { t: 'card', id };
-    if (isOpt(t)) return toggle(t);
+    const card = current.cards[id];
+    const target: Target = { kind: 'card', id };
+    if (isOpt(target)) return toggle(target);
     if (
       mine &&
       w!.kind === 'attack' &&
-      c.ctrl !== me &&
-      c.zone === 'battlefield' &&
-      isType(c, 'Planeswalker') &&
-      !g.players[c.ctrl].lost
+      card.controller !== me &&
+      card.zone === 'battlefield' &&
+      isType(card, 'Planeswalker') &&
+      !current.players[card.controller].lost
     )
-      return aimTo(t);
-    if (mine && w!.kind === 'attack' && c.ctrl === me) {
+      return aimTo(target);
+    if (mine && w!.kind === 'attack' && card.controller === me) {
       if (atk[id]) {
         const { [id]: _, ...r } = atk;
         return setAtk(r);
       }
-      if (canAttack(g, c)) return setAtk({ ...atk, [id]: aimAt });
-      if (isType(c, 'Creature')) {
+      if (canAttack(current, card)) return setAtk({ ...atk, [id]: aimAt });
+      if (isType(card, 'Creature')) {
         setToast(
-          c.tapped
-            ? `${nameOf(g, id)} is tapped.`
-            : c.sick
-              ? `${nameOf(g, id)} just arrived. Creatures can't attack until your next turn unless they have haste.`
-              : `${nameOf(g, id)} can't attack.`,
+          card.tapped
+            ? `${nameOf(current, id)} is tapped.`
+            : card.summoningSick
+              ? `${nameOf(current, id)} just arrived. Creatures can't attack until your next turn unless they have haste.`
+              : `${nameOf(current, id)} can't attack.`,
         );
         return;
       }
     }
     if (mine && w!.kind === 'block') {
-      if (c.ctrl === me && isType(c, 'Creature')) {
+      if (card.controller === me && isType(card, 'Creature')) {
         if (blk[id] !== undefined) {
           const { [id]: _, ...r } = blk;
           return setBlk(r);
         }
-        if (c.tapped) return setToast(`${nameOf(g, id)} is tapped, so it can't block.`);
+        if (card.tapped) return setToast(`${nameOf(current, id)} is tapped, so it can't block.`);
         return setHolding(holding === id ? null : id);
       }
-      if (c.attacking && holding !== null) {
-        if (!canBlock(g, g.cards[holding], c))
-          return setToast(`${nameOf(g, holding)} can't block ${nameOf(g, id)}.`);
+      if (card.attacking && holding !== null) {
+        if (!canBlock(current, current.cards[holding], card))
+          return setToast(`${nameOf(current, holding)} can't block ${nameOf(current, id)}.`);
         setBlk({ ...blk, [holding]: id });
         return setHolding(null);
       }
     }
     if (phone) return setMenu({ id, x: 0, y: 0 });
     if (
-      (c.zone === 'hand' || c.zone === 'command') &&
-      c.owner === me &&
-      getDef(c.def).layout !== 'modal_dfc' &&
-      !(c.zone === 'hand' && abilitiesOf(g, c).length)
+      (card.zone === 'hand' || card.zone === 'command') &&
+      card.owner === me &&
+      getDef(card.def).layout !== 'modal_dfc' &&
+      !(card.zone === 'hand' && abilitiesOf(current, card).length)
     )
       return play(id);
     setMenu({ id, x: e.clientX, y: e.clientY });
@@ -349,33 +352,33 @@ export function Table({
   };
   const over = (id: number, e: React.MouseEvent) => {
     if (phone) return;
-    const c = g.cards[id];
-    setZoom({ def: c.def, face: c.face, id, left: e.clientX > innerWidth * 0.55 });
+    const card = current.cards[id];
+    setZoom({ def: card.def, face: card.face, id, left: e.clientX > innerWidth * 0.55 });
   };
   const endTurn = () =>
-    act((s) => {
+    act((game) => {
       for (let i = 0; i < 8; i++) {
-        const x = waiting(s);
-        if (!x || x.player !== me || s.active !== me || x.kind === 'prompt' || x.kind === 'block') break;
-        if (x.kind === 'attack') declareAttack(s, []);
-        else next(s);
+        const x = waiting(game);
+        if (!x || x.player !== me || game.active !== me || x.kind === 'prompt' || x.kind === 'block') break;
+        if (x.kind === 'attack') declareAttack(game, []);
+        else endMainPhase(game);
       }
     });
 
   const primary: { label: string; go: () => void; tone?: string } | null = !mine
     ? null
     : w!.kind === 'main'
-      ? g.phase === 'main1'
-        ? { label: 'Go to combat', go: () => act(next) }
-        : { label: 'End turn', go: () => act(next) }
+      ? current.phase === 'main1'
+        ? { label: 'Go to combat', go: () => act(endMainPhase) }
+        : { label: 'End turn', go: () => act(endMainPhase) }
       : w!.kind === 'attack'
         ? {
             label: Object.keys(atk).length ? `Attack with ${Object.keys(atk).length}` : 'Skip attack',
             tone: Object.keys(atk).length ? 'red' : '',
             go: () =>
-              act((s) =>
+              act((game) =>
                 declareAttack(
-                  s,
+                  game,
                   Object.entries(atk).map(([id, def]) => ({ id: +id, def })),
                 ),
               ),
@@ -384,23 +387,25 @@ export function Table({
           ? {
               label: Object.keys(blk).length ? 'Confirm blocks' : 'No blocks',
               go: () =>
-                act((s) =>
+                act((game) =>
                   declareBlocks(
-                    s,
+                    game,
                     me,
                     Object.entries(blk).map(([b, a]) => ({ blocker: +b, attacker: a })),
                   ),
                 ),
             }
-          : q?.kind === 'respond'
-            ? { label: 'Let it happen', go: () => act((s) => answer(s, {})) }
-            : q?.kind === 'manual'
-              ? { label: 'Done', go: () => act((s) => answer(s, {})) }
-              : onTable && q && (q.max > 1 || q.min === 0) && opts.length > 0
+          : prompt?.kind === 'respond'
+            ? { label: 'Let it happen', go: () => act((game) => answer(game, {})) }
+            : prompt?.kind === 'manual'
+              ? { label: 'Done', go: () => act((game) => answer(game, {})) }
+              : onTable && prompt && (prompt.max > 1 || prompt.min === 0) && opts.length > 0
                 ? {
                     label: picked.length ? `Choose ${picked.length}` : 'Choose none',
                     go: () =>
-                      picked.length >= q.min ? submit(picked) : setToast(`Choose at least ${q.min}.`),
+                      picked.length >= prompt.min
+                        ? submit(picked)
+                        : setToast(`Choose at least ${prompt.min}.`),
                   }
                 : null;
 
@@ -419,33 +424,33 @@ export function Table({
       setToast("The look-ahead didn't run. Try again.");
       stopSim();
     };
-    const copy = cloneGame(g);
+    const copy = cloneGame(current);
     copy.log = [];
-    wk.postMessage({ raws: allRaw(), game: copy, me, turns: g.mode === 'pod' ? 2 : 3, games: 60 });
+    wk.postMessage({ raws: allRaw(), game: copy, me, turns: current.mode === 'pod' ? 2 : 3, games: 60 });
   };
   const hintClick = () => {
     if (!mine || coach === 'off') return;
     setLevel(Math.min(top, level + 1));
   };
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
-  keys.current = (e) => {
-    if ((e.target as HTMLElement).closest('input,textarea,select')) return;
-    if (e.key === 'Escape') {
+  keys.current = (event) => {
+    if ((event.target as HTMLElement).closest('input,textarea,select')) return;
+    if (event.key === 'Escape') {
       setMenu(null);
       setView(null);
       setHolding(null);
       setXAsk(null);
       setTokenFor(null);
-    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-      e.preventDefault();
+    } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+      event.preventDefault();
       undo();
-    } else if (e.key === ' ' && primary && !(e.target as HTMLElement).closest('button')) {
-      e.preventDefault();
+    } else if (event.key === ' ' && primary && !(event.target as HTMLElement).closest('button')) {
+      event.preventDefault();
       primary.go();
-    } else if (e.key.toLowerCase() === 'h' && !e.ctrlKey && !e.metaKey) hintClick();
+    } else if (event.key.toLowerCase() === 'h' && !event.ctrlKey && !event.metaKey) hintClick();
   };
   useEffect(() => {
-    const f = (e: KeyboardEvent) => keys.current(e);
+    const f = (event: KeyboardEvent) => keys.current(event);
     addEventListener('keydown', f);
     return () => removeEventListener('keydown', f);
   }, []);
@@ -463,14 +468,18 @@ export function Table({
     const R = root.current;
     if (!R) return;
     const list: [Target, Target, string][] = [];
-    for (const c of permanents(g)) {
-      if (c.attacking) list.push([{ t: 'card', id: c.id }, c.attacking, 'atk']);
-      if (c.blocking !== null) list.push([{ t: 'card', id: c.id }, { t: 'card', id: c.blocking }, 'blk']);
+    for (const card of permanents(current)) {
+      if (card.attacking) list.push([{ kind: 'card', id: card.id }, card.attacking, 'atk']);
+      if (card.blocking !== null)
+        list.push([{ kind: 'card', id: card.id }, { kind: 'card', id: card.blocking }, 'blk']);
     }
-    for (const [id, d] of Object.entries(atk)) list.push([{ t: 'card', id: +id }, d, 'atk']);
-    for (const [b, a] of Object.entries(blk)) list.push([{ t: 'card', id: +b }, { t: 'card', id: a }, 'blk']);
-    const box = (t: Target) => {
-      const el = R.querySelector(t.t === 'player' ? `[data-pl="${t.id}"]` : `[data-ids~="c${t.id}"]`);
+    for (const [id, target] of Object.entries(atk)) list.push([{ kind: 'card', id: +id }, target, 'atk']);
+    for (const [b, a] of Object.entries(blk))
+      list.push([{ kind: 'card', id: +b }, { kind: 'card', id: a }, 'blk']);
+    const box = (target: Target) => {
+      const el = R.querySelector(
+        target.kind === 'player' ? `[data-pl="${target.id}"]` : `[data-ids~="c${target.id}"]`,
+      );
       if (!el) return null;
       const r = el.getBoundingClientRect();
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
@@ -488,14 +497,14 @@ export function Table({
     setArrows((o) => (JSON.stringify(o) === JSON.stringify(next) ? o : next));
   }, [tick, atk, blk, size]);
 
-  const hand0 = (a: Manual) => act((s) => manual(s, a));
+  const hand0 = (change: HandChange) => act((game) => changeByHand(game, change));
   const big = (id: number) => {
-    const c = g.cards[id];
-    setZoom({ def: c.def, face: c.face, id, left: true });
+    const card = current.cards[id];
+    setZoom({ def: card.def, face: card.face, id, left: true });
   };
   const cardProps = {
-    aim: mine && w!.kind === 'attack' && aimAt.t === 'card' ? aimAt.id : -1,
-    g,
+    aim: mine && w!.kind === 'attack' && aimAt.kind === 'card' ? aimAt.id : -1,
+    g: current,
     me,
     fx,
     phone,
@@ -512,40 +521,44 @@ export function Table({
     blk,
     holding,
   };
-  const last = g.log.findLast((l) => l.card !== undefined && l.p !== me) ?? null;
-  const lesson = g.log.findLast((l) => l.teach);
-  const showing = PHASES.findIndex((x) => x.phases.includes(g.phase));
+  const last = current.log.findLast((line) => line.card !== undefined && line.player !== me) ?? null;
+  const lesson = current.log.findLast((line) => line.teach);
+  const showing = PHASES.findIndex((x) => x.phases.includes(current.phase));
   const outline = (id: number) => coach !== 'off' && playable(id);
   const playable = (id: number) =>
-    canPlayLand(g, me, id).ok ||
-    canCast(g, me, id).ok ||
-    (getDef(g.cards[id].def).layout === 'modal_dfc' &&
-      (canPlayLand(g, me, id, 1).ok || canCast(g, me, id, 1).ok));
+    canPlayLand(current, me, id).ok ||
+    canCast(current, me, id).ok ||
+    (getDef(current.cards[id].def).layout === 'modal_dfc' &&
+      (canPlayLand(current, me, id, 1).ok || canCast(current, me, id, 1).ok));
 
-  const promptBox = q &&
-    (onTable || q.kind === 'respond' || q.kind === 'manual' || q.kind === 'yesno' || q.kind === 'mode') && (
+  const promptBox = prompt &&
+    (onTable ||
+      prompt.kind === 'respond' ||
+      prompt.kind === 'manual' ||
+      prompt.kind === 'yesno' ||
+      prompt.kind === 'mode') && (
       <div className="prompt" role="status">
         <div>
-          {q.source !== undefined && (
+          {prompt.source !== undefined && (
             <span
               className="mini"
-              onMouseEnter={(e) => over(q.source!, e)}
+              onMouseEnter={(e) => over(prompt.source!, e)}
               onMouseLeave={() => setZoom(null)}
             >
-              <CardImage def={g.cards[q.source].def} face={g.cards[q.source].face} />
+              <CardImage def={current.cards[prompt.source].def} face={current.cards[prompt.source].face} />
             </span>
           )}
           <div>
-            <b>{q.title}</b>
-            {q.text && <p>{q.text}</p>}
-            {q.kind === 'respond' && (
+            <b>{prompt.title}</b>
+            {prompt.text && <p>{prompt.text}</p>}
+            {prompt.kind === 'respond' && (
               <p className="dim">
                 {coach === 'off'
                   ? 'Click an instant or flash card in your hand to use it now.'
                   : 'Click an outlined card in your hand to use it now.'}
               </p>
             )}
-            {q.kind === 'manual' && (
+            {prompt.kind === 'manual' && (
               <p className="dim">
                 {phone
                   ? 'Tap a card, or a player’s “More”, to make the changes.'
@@ -554,20 +567,20 @@ export function Table({
             )}
           </div>
         </div>
-        {q.kind === 'yesno' && (
+        {prompt.kind === 'yesno' && (
           <div className="rowbtns">
-            <button className="btn go" onClick={() => act((s) => answer(s, { yes: true }))}>
+            <button className="btn go" onClick={() => act((game) => answer(game, { yes: true }))}>
               Yes
             </button>
-            <button className="btn" onClick={() => act((s) => answer(s, { yes: false }))}>
+            <button className="btn" onClick={() => act((game) => answer(game, { yes: false }))}>
               No
             </button>
           </div>
         )}
-        {q.kind === 'mode' && (
+        {prompt.kind === 'mode' && (
           <div className="modes">
-            {q.modes!.map((m, i) => (
-              <button key={i} className="btn" onClick={() => act((s) => answer(s, { mode: i }))}>
+            {prompt.modes!.map((m, i) => (
+              <button key={i} className="btn" onClick={() => act((game) => answer(game, { mode: i }))}>
                 {m}
               </button>
             ))}
@@ -575,32 +588,34 @@ export function Table({
         )}
       </div>
     );
-  const hintArea = mine && !g.over && coach !== 'off';
+  const hintArea = mine && !current.over && coach !== 'off';
 
   return (
     <div
-      className={`table ${g.mode} ${phone ? 'phone' : ''}`}
+      className={`table ${current.mode} ${phone ? 'phone' : ''}`}
       ref={root}
-      data-turn={g.active === me ? 'me' : 'them'}
+      data-turn={current.active === me ? 'me' : 'them'}
       onClick={() => menu && setMenu(null)}
     >
       <section className={`foes n${foes.length}`}>
-        {foes.map((p) => (
+        {foes.map((rival) => (
           <Seat
-            key={p.id}
-            p={p}
+            key={rival.id}
+            p={rival}
             {...cardProps}
-            aimed={mine && w!.kind === 'attack' && aimAt.t === 'player' && aimAt.id === p.id && !p.lost}
+            aimed={
+              mine && w!.kind === 'attack' && aimAt.kind === 'player' && aimAt.id === rival.id && !rival.lost
+            }
             onHead={() => {
-              const t: Target = { t: 'player', id: p.id };
-              if (isOpt(t)) toggle(t);
-              else if (mine && w!.kind === 'attack' && !p.lost) aimTo(t);
+              const target: Target = { kind: 'player', id: rival.id };
+              if (isOpt(target)) toggle(target);
+              else if (mine && w!.kind === 'attack' && !rival.lost) aimTo(target);
             }}
             onMenu={(e) => {
               e.stopPropagation();
-              setMenu({ p: p.id, x: e.clientX, y: e.clientY });
+              setMenu({ p: rival.id, x: e.clientX, y: e.clientY });
             }}
-            view={(z) => setView({ p: p.id, z })}
+            view={(z) => setView({ p: rival.id, z })}
           />
         ))}
       </section>
@@ -614,23 +629,23 @@ export function Table({
           ))}
         </ol>
         <div className="ticker" aria-live="polite">
-          {g.stack.length > 0 ? (
+          {current.stack.length > 0 ? (
             <>
               <b>Waiting to happen</b>
-              {g.stack
+              {current.stack
                 .slice(-3)
                 .reverse()
-                .map((s) => (
+                .map((item) => (
                   <span
-                    key={s.id}
+                    key={item.id}
                     className="mini"
-                    onMouseEnter={(e) => over(s.card, e)}
+                    onMouseEnter={(e) => over(item.card, e)}
                     onMouseLeave={() => setZoom(null)}
                   >
-                    <CardImage def={g.cards[s.card].def} face={s.face} />
+                    <CardImage def={current.cards[item.card].def} face={item.face} />
                   </span>
                 ))}
-              <span className="tt">{nameOf(g, g.stack.at(-1)!.card)}</span>
+              <span className="tt">{nameOf(current, current.stack.at(-1)!.card)}</span>
             </>
           ) : (
             last && (
@@ -640,10 +655,10 @@ export function Table({
                   onMouseEnter={(e) => over(last.card!, e)}
                   onMouseLeave={() => setZoom(null)}
                 >
-                  <CardImage def={g.cards[last.card!].def} />
+                  <CardImage def={current.cards[last.card!].def} />
                 </span>
                 <span className="tt">
-                  <b>{g.players[last.p].name}</b> {last.text}
+                  <b>{current.players[last.player].name}</b> {last.text}
                 </span>
               </>
             )
@@ -677,7 +692,9 @@ export function Table({
               onClick={() =>
                 setAtk(
                   Object.fromEntries(
-                    P.battlefield.filter((id) => canAttack(g, g.cards[id])).map((id) => [id, aimAt]),
+                    player.battlefield
+                      .filter((id) => canAttack(current, current.cards[id]))
+                      .map((id) => [id, aimAt]),
                   ),
                 )
               }
@@ -685,7 +702,7 @@ export function Table({
               Select all
             </button>
           )}
-          {mine && w!.kind === 'main' && g.phase === 'main1' && !panel && (
+          {mine && w!.kind === 'main' && current.phase === 'main1' && !panel && (
             <button className="btn" onClick={endTurn}>
               End turn
             </button>
@@ -696,25 +713,25 @@ export function Table({
             </button>
           ) : (
             <span className="dim">
-              {g.over
+              {current.over
                 ? ''
                 : mine
                   ? phone
                     ? 'Your choice'
                     : 'Choose in the panel on the right'
-                  : `${g.players[w?.player ?? g.active].name} is thinking…`}
+                  : `${current.players[w?.player ?? current.active].name} is thinking…`}
             </span>
           )}
         </div>
       </section>
 
       <Seat
-        p={P}
+        p={player}
         {...cardProps}
         mineSeat
         onHead={() => {
-          const t: Target = { t: 'player', id: me };
-          if (isOpt(t)) toggle(t);
+          const target: Target = { kind: 'player', id: me };
+          if (isOpt(target)) toggle(target);
         }}
         onMenu={(e) => {
           e.stopPropagation();
@@ -724,11 +741,11 @@ export function Table({
         drop={(id) => play(id)}
         canPlay={outline}
       />
-      <section className="hand" style={{ '--n': P.hand.length } as React.CSSProperties}>
+      <section className="hand" style={{ '--n': player.hand.length } as React.CSSProperties}>
         {phone &&
-          P.command.length > 0 &&
-          !P.lost &&
-          P.command.map((id) => (
+          player.command.length > 0 &&
+          !player.lost &&
+          player.command.map((id) => (
             <button
               key={id}
               data-ids={`c${id}`}
@@ -737,14 +754,14 @@ export function Table({
                 e.stopPropagation();
                 click(id, e);
               }}
-              aria-label={`Commander: ${nameOf(g, id)}`}
+              aria-label={`Commander: ${nameOf(current, id)}`}
             >
-              <CardImage def={g.cards[id].def} />
-              <em>Commander{(P.cast[id] ?? 0) > 0 ? ` +${2 * P.cast[id]}` : ''}</em>
+              <CardImage def={current.cards[id].def} />
+              <em>Commander{(player.timesCast[id] ?? 0) > 0 ? ` +${2 * player.timesCast[id]}` : ''}</em>
             </button>
           ))}
-        {P.hand.map((id) => {
-          const c = g.cards[id];
+        {player.hand.map((id) => {
+          const card = current.cards[id];
           return (
             <button
               key={id}
@@ -764,17 +781,17 @@ export function Table({
               onMouseEnter={(e) => over(id, e)}
               onMouseLeave={() => setZoom(null)}
               onFocus={() => {}}
-              aria-label={`${nameOf(g, id)}${playable(id) ? ', playable' : ''}`}
+              aria-label={`${nameOf(current, id)}${playable(id) ? ', playable' : ''}`}
             >
-              <CardImage def={c.def} />
+              <CardImage def={card.def} />
             </button>
           );
         })}
-        {!P.hand.length && <p className="dim">Your hand is empty.</p>}
+        {!player.hand.length && <p className="dim">Your hand is empty.</p>}
       </section>
 
       {phone && promptBox && !panel && (
-        <div className={`pbar ${q!.kind === 'respond' ? 'topbar' : ''}`}>{promptBox}</div>
+        <div className={`pbar ${prompt!.kind === 'respond' ? 'topbar' : ''}`}>{promptBox}</div>
       )}
       {phone && panel && <div className="scrim" onClick={() => setPanel(false)} />}
       <aside className={`side ${panel ? 'open' : ''}`}>
@@ -782,7 +799,7 @@ export function Table({
           <button className="btn quiet" onClick={onTitle} title="Your game is saved">
             Menu
           </button>
-          <span className="dim">Turn {g.turn}</span>
+          <span className="dim">Turn {current.turn}</span>
           <button className="btn" disabled={!canUndo} onClick={undo}>
             Undo
           </button>
@@ -796,7 +813,7 @@ export function Table({
               {coach === 'full' && now.text && <p>{now.text}</p>}
             </>
           )}
-          {mine && !g.over && coach !== 'off' && (
+          {mine && !current.over && coach !== 'off' && (
             <>
               <div className="rowbtns">
                 <button className="btn hintb" onClick={hintClick} disabled={level >= top}>
@@ -821,14 +838,16 @@ export function Table({
                   </p>
                 </div>
               )}
-              {sim && <Sim r={sim.r} done={sim.done} pick={hint?.answer.replace(/\.$/, '')} mode={g.mode} />}
+              {sim && (
+                <Sim r={sim.r} done={sim.done} pick={hint?.answer.replace(/\.$/, '')} mode={current.mode} />
+              )}
             </>
           )}
-          {coach === 'full' && lesson && g.turn - lesson.turn <= 1 && (
+          {coach === 'full' && lesson && current.turn - lesson.turn <= 1 && (
             <p className="lesson">{lesson.teach}</p>
           )}
         </section>
-        <Log g={g} over={over} out={() => setZoom(null)} />
+        <Log g={current} over={over} out={() => setZoom(null)} />
         <footer>
           <label>
             Coaching
@@ -898,87 +917,91 @@ export function Table({
           {toast}
         </div>
       )}
-      {zoom && !menu && <ZoomCard z={zoom} g={g} close={phone ? () => setZoom(null) : undefined} />}
+      {zoom && !menu && <ZoomCard z={zoom} g={current} close={phone ? () => setZoom(null) : undefined} />}
       {phone && menu && <div className="scrim" onClick={() => setMenu(null)} />}
       {menu && (
         <Popup
           phone={phone}
           m={menu}
-          g={g}
+          g={current}
           me={me}
           play={play}
           use={use}
           act={act}
-          token={(p) => {
+          token={(playerId) => {
             setMenu(null);
-            setTokenFor(p);
+            setTokenFor(playerId);
           }}
         />
       )}
-      {q &&
+      {prompt &&
         !onTable &&
-        ['mulligan', 'bottom', 'cards', 'scry', 'target'].includes(q.kind) &&
+        ['mulligan', 'bottom', 'cards', 'scry', 'target'].includes(prompt.kind) &&
         (peek ? (
           <button className="btn go peekb" onClick={() => setPeek(false)}>
             Back to your choice
           </button>
         ) : (
           <div className="modal soft">
-            <div className="sheet wide" role="dialog" aria-label={q.title}>
+            <div className="sheet wide" role="dialog" aria-label={prompt.title}>
               <header>
                 <div>
-                  <h2>{q.title}</h2>
-                  {q.text && <p>{q.text}</p>}
+                  <h2>{prompt.title}</h2>
+                  {prompt.text && <p>{prompt.text}</p>}
                 </div>
                 <button className="btn quiet" onClick={() => setPeek(true)}>
                   Look at the table
                 </button>
               </header>
-              <div className={`grid pick ${q.kind === 'mulligan' ? 'mull' : ''}`}>
-                {opts.map((o) => (
+              <div className={`grid pick ${prompt.kind === 'mulligan' ? 'mull' : ''}`}>
+                {opts.map((target) => (
                   <button
-                    key={o.id}
-                    className={`cardbtn ${picked.some((p) => sameTarget(p, o)) ? 'sel' : ''} ${cardProps.glow.has(o.id) ? 'hint' : ''}`}
-                    disabled={q.kind === 'mulligan' && !phone}
-                    aria-pressed={picked.some((p) => sameTarget(p, o))}
-                    onClick={() => (q.kind === 'mulligan' ? big(o.id) : toggle(o))}
+                    key={target.id}
+                    className={`cardbtn ${picked.some((option) => sameTarget(option, target)) ? 'sel' : ''} ${cardProps.glow.has(target.id) ? 'hint' : ''}`}
+                    disabled={prompt.kind === 'mulligan' && !phone}
+                    aria-pressed={picked.some((option) => sameTarget(option, target))}
+                    onClick={() => (prompt.kind === 'mulligan' ? big(target.id) : toggle(target))}
                     onContextMenu={(e) => {
-                      if (phone && o.t === 'card') {
+                      if (phone && target.kind === 'card') {
                         e.preventDefault();
-                        big(o.id);
+                        big(target.id);
                       }
                     }}
                   >
-                    {o.t === 'card' ? (
-                      <CardImage def={g.cards[o.id].def} />
+                    {target.kind === 'card' ? (
+                      <CardImage def={current.cards[target.id].def} />
                     ) : (
-                      <span className="plopt">{g.players[o.id]?.name}</span>
+                      <span className="plopt">{current.players[target.id]?.name}</span>
                     )}
-                    {o.t === 'card' && g.cards[o.id].zone === 'graveyard' && (
-                      <small>{g.players[g.cards[o.id].owner].name}</small>
+                    {target.kind === 'card' && current.cards[target.id].zone === 'graveyard' && (
+                      <small>{current.players[current.cards[target.id].owner].name}</small>
                     )}
                   </button>
                 ))}
               </div>
               <div className="rowbtns">
-                {q.kind === 'mulligan' ? (
+                {prompt.kind === 'mulligan' ? (
                   <>
-                    <button className="btn go" onClick={() => act((s) => answer(s, { yes: true }))}>
+                    <button className="btn go" onClick={() => act((game) => answer(game, { yes: true }))}>
                       Keep
                     </button>
-                    <button className="btn" onClick={() => act((s) => answer(s, { yes: false }))}>
+                    <button className="btn" onClick={() => act((game) => answer(game, { yes: false }))}>
                       Mulligan
                     </button>
                   </>
                 ) : (
-                  <button className="btn go" disabled={picked.length < q.min} onClick={() => submit(picked)}>
+                  <button
+                    className="btn go"
+                    disabled={picked.length < prompt.min}
+                    onClick={() => submit(picked)}
+                  >
                     {picked.length
-                      ? q.kind === 'scry'
+                      ? prompt.kind === 'scry'
                         ? `Send ${picked.length} away`
                         : `Confirm ${picked.length}`
-                      : q.min
-                        ? `Choose ${q.min}`
-                        : q.kind === 'scry'
+                      : prompt.min
+                        ? `Choose ${prompt.min}`
+                        : prompt.kind === 'scry'
                           ? 'Keep all on top'
                           : 'Choose none'}
                   </button>
@@ -1001,7 +1024,7 @@ export function Table({
             <header>
               <div>
                 <h2>
-                  {g.players[view.p].name}: {view.z}
+                  {current.players[view.p].name}: {view.z}
                 </h2>
                 {view.z === 'library' && (
                   <p className="dim">
@@ -1015,7 +1038,7 @@ export function Table({
                     className="btn go"
                     onClick={() => {
                       setView(null);
-                      act((s) => manual(s, { m: 'shuffle', p: me }));
+                      act((game) => changeByHand(game, { change: 'shuffle', player: me }));
                     }}
                   >
                     Shuffle and close
@@ -1027,8 +1050,10 @@ export function Table({
               </div>
             </header>
             <div className="grid pick">
-              {[...g.players[view.p][view.z]]
-                .sort((a, b) => (view.z === 'library' ? nameOf(g, a).localeCompare(nameOf(g, b)) : 0))
+              {[...current.players[view.p][view.z]]
+                .sort((a, b) =>
+                  view.z === 'library' ? nameOf(current, a).localeCompare(nameOf(current, b)) : 0,
+                )
                 .map((id) => (
                   <button
                     key={id}
@@ -1039,24 +1064,24 @@ export function Table({
                       setMenu({ id, x: e.clientX, y: e.clientY });
                     }}
                   >
-                    <CardImage def={g.cards[id].def} />
+                    <CardImage def={current.cards[id].def} />
                   </button>
                 ))}
             </div>
-            {!g.players[view.p][view.z].length && <p className="dim">Empty.</p>}
+            {!current.players[view.p][view.z].length && <p className="dim">Empty.</p>}
           </div>
         </div>
       )}
       {xAsk && (
         <XBox
           a={xAsk}
-          name={nameOf(g, xAsk.id)}
+          name={nameOf(current, xAsk.id)}
           close={() => setXAsk(null)}
           go={(x) =>
-            act((s) =>
+            act((game) =>
               xAsk.i !== undefined
-                ? activate(s, me, xAsk.id, xAsk.i, x)
-                : cast(s, me, xAsk.id, { face: xAsk.face, x }),
+                ? activate(game, me, xAsk.id, xAsk.i, x)
+                : cast(game, me, xAsk.id, { face: xAsk.face, x }),
             )
           }
         />
@@ -1065,30 +1090,34 @@ export function Table({
         <TokenBox
           close={() => setTokenFor(null)}
           go={(tok, n) => {
-            act((s) => manual(s, { m: 'token', p: tokenFor, tok, n }));
+            act((game) => changeByHand(game, { change: 'token', player: tokenFor, token: tok, amount: n }));
             setTokenFor(null);
           }}
         />
       )}
-      {g.over && (
+      {current.over && (
         <div className="modal soft">
           <div className="sheet end" role="dialog" aria-label="Game over">
             <h2>
-              {g.winner === me ? 'You win' : g.winner === null ? 'Draw' : `${g.players[g.winner].name} wins`}
+              {current.winner === me
+                ? 'You win'
+                : current.winner === null
+                  ? 'Draw'
+                  : `${current.players[current.winner].name} wins`}
             </h2>
             <p>
-              {g.winner === me
-                ? `It took ${g.turn} turns and ${P.dealt} damage.`
-                : P.why
-                  ? `You're out: ${P.why}.`
+              {current.winner === me
+                ? `It took ${current.turn} turns and ${player.damageDealt} damage.`
+                : player.lostBecause
+                  ? `You're out: ${player.lostBecause}.`
                   : ''}
             </p>
             <ul>
-              {g.players
-                .filter((p) => p.id !== me && p.why)
-                .map((p) => (
-                  <li key={p.id}>
-                    {p.name}: {p.why}
+              {current.players
+                .filter((rival) => rival.id !== me && rival.lostBecause)
+                .map((rival) => (
+                  <li key={rival.id}>
+                    {rival.name}: {rival.lostBecause}
                   </li>
                 ))}
             </ul>
@@ -1120,7 +1149,7 @@ interface CP {
   me: number;
   fx: Fx;
   phone: boolean;
-  byHand: (a: Manual) => void;
+  byHand: (a: HandChange) => void;
   tokens: (p: number) => void;
   click: (id: number, e: React.MouseEvent) => void;
   context: (id: number, e: React.MouseEvent) => void;
@@ -1134,7 +1163,7 @@ interface CP {
   holding: number | null;
 }
 function Seat({
-  p,
+  p: player,
   mineSeat,
   aimed,
   onHead,
@@ -1153,20 +1182,20 @@ function Seat({
   drop?: (id: number) => void;
   canPlay?: (id: number) => boolean;
 }) {
-  const { g } = cp;
-  const cs = p.battlefield.map((id) => g.cards[id]);
-  const front = cs.filter((c) => isType(c, 'Creature') || isType(c, 'Planeswalker'));
-  const lands = cs.filter((c) => isType(c, 'Land') && !isType(c, 'Creature'));
-  const rest = cs.filter((c) => !front.includes(c) && !lands.includes(c));
-  const opt = cp.isOpt({ t: 'player', id: p.id });
+  const { g: game } = cp;
+  const cards = player.battlefield.map((id) => game.cards[id]);
+  const front = cards.filter((card) => isType(card, 'Creature') || isType(card, 'Planeswalker'));
+  const lands = cards.filter((card) => isType(card, 'Land') && !isType(card, 'Creature'));
+  const rest = cards.filter((card) => !front.includes(card) && !lands.includes(card));
+  const opt = cp.isOpt({ kind: 'player', id: player.id });
   const [hot, setHot] = useState(false);
-  const pool = Object.entries(p.pool).filter(([, n]) => n > 0);
-  const dmg = Object.entries(p.cmdDmg).filter(([, n]) => n > 0);
+  const pool = Object.entries(player.manaPool).filter(([, n]) => n > 0);
+  const dmg = Object.entries(player.commanderDamage).filter(([, n]) => n > 0);
   return (
     <section
-      className={`seat ${mineSeat ? 'mine' : ''} ${p.lost ? 'lost' : ''} ${g.active === p.id && !g.over ? 'active' : ''} ${hot ? 'hot' : ''}`}
-      data-id={p.identity.join('')}
-      style={{ '--mat': mat(p) } as React.CSSProperties}
+      className={`seat ${mineSeat ? 'mine' : ''} ${player.lost ? 'lost' : ''} ${game.active === player.id && !game.over ? 'active' : ''} ${hot ? 'hot' : ''}`}
+      data-id={player.identity.join('')}
+      style={{ '--mat': mat(player) } as React.CSSProperties}
       onDragOver={
         drop &&
         ((e) => {
@@ -1181,41 +1210,53 @@ function Seat({
           e.preventDefault();
           setHot(false);
           const id = +e.dataTransfer.getData('text/plain');
-          if (p.hand.includes(id) || p.command.includes(id)) drop(id);
+          if (player.hand.includes(id) || player.command.includes(id)) drop(id);
         })
       }
     >
       <div className="info">
         <div className="lifebox">
           <button
-            className={`life ${opt ? 'opt' : ''} ${aimed ? 'aim' : ''} ${cp.picked.some((t) => t.t === 'player' && t.id === p.id) ? 'sel' : ''}`}
-            data-pl={p.id}
+            className={`life ${opt ? 'opt' : ''} ${aimed ? 'aim' : ''} ${cp.picked.some((target) => target.kind === 'player' && target.id === player.id) ? 'sel' : ''}`}
+            data-pl={player.id}
             onClick={(e) => {
               e.stopPropagation();
               onHead();
             }}
-            aria-label={`${p.name}, ${p.seat === 'horde' ? `${p.library.length} cards left` : `${p.life} life`}`}
+            aria-label={`${player.name}, ${player.seat === 'horde' ? `${player.library.length} cards left` : `${player.life} life`}`}
           >
-            <span>{p.name}</span>
-            <b>{p.lost ? 'Out' : p.seat === 'horde' ? p.library.length : p.life}</b>
+            <span>{player.name}</span>
+            <b>{player.lost ? 'Out' : player.seat === 'horde' ? player.library.length : player.life}</b>
             <small>
-              {p.lost ? p.why : p.seat === 'horde' ? 'cards left' : aimed ? 'attacking this player' : 'life'}
+              {player.lost
+                ? player.lostBecause
+                : player.seat === 'horde'
+                  ? 'cards left'
+                  : aimed
+                    ? 'attacking this player'
+                    : 'life'}
             </small>
           </button>
           {cp.fx.floats
-            .filter((f) => f.p === p.id)
+            .filter((f) => f.p === player.id)
             .map((f) => (
               <span key={f.key} className={`float ${f.n > 0 ? 'up' : 'down'}`} aria-hidden="true">
                 {f.n > 0 ? '+' : '−'}
                 {Math.abs(f.n)}
               </span>
             ))}
-          {mineSeat && !p.lost && (
+          {mineSeat && !player.lost && (
             <span className="lifebtns">
-              <button aria-label="Gain 1 life" onClick={() => cp.byHand({ m: 'life', p: p.id, n: 1 })}>
+              <button
+                aria-label="Gain 1 life"
+                onClick={() => cp.byHand({ change: 'life', player: player.id, amount: 1 })}
+              >
                 +
               </button>
-              <button aria-label="Lose 1 life" onClick={() => cp.byHand({ m: 'life', p: p.id, n: -1 })}>
+              <button
+                aria-label="Lose 1 life"
+                onClick={() => cp.byHand({ change: 'life', player: player.id, amount: -1 })}
+              >
                 −
               </button>
             </span>
@@ -1224,56 +1265,59 @@ function Seat({
         {mineSeat && (
           <div className="lib">
             <button
-              className={`pile ${cp.fx.shuffled.has(p.id) ? 'shuffling' : ''}`}
-              key={p.shuffles}
+              className={`pile ${cp.fx.shuffled.has(player.id) ? 'shuffling' : ''}`}
+              key={player.shuffles}
               onClick={() => view('library')}
-              aria-label={`Look through your library, ${p.library.length} cards`}
+              aria-label={`Look through your library, ${player.library.length} cards`}
             >
               {[0, 1, 2, 3, 4].map((i) => (
                 <i key={i} style={{ '--k': i } as React.CSSProperties} />
               ))}
-              <b>{p.library.length}</b>
+              <b>{player.library.length}</b>
             </button>
             <div>
-              <button className="btn" onClick={() => cp.byHand({ m: 'shuffle', p: p.id })}>
+              <button className="btn" onClick={() => cp.byHand({ change: 'shuffle', player: player.id })}>
                 Shuffle
               </button>
-              <button className="btn" onClick={() => cp.byHand({ m: 'draw', p: p.id, n: 1 })}>
+              <button
+                className="btn"
+                onClick={() => cp.byHand({ change: 'draw', player: player.id, amount: 1 })}
+              >
                 Draw
               </button>
               <button
                 className="btn"
-                onClick={() => cp.byHand({ m: 'token', p: p.id, tok: thing('Treasure') })}
+                onClick={() => cp.byHand({ change: 'token', player: player.id, token: thing('Treasure') })}
               >
                 + Treasure
               </button>
-              <button className="btn" onClick={() => cp.tokens(p.id)}>
+              <button className="btn" onClick={() => cp.tokens(player.id)}>
                 Tokens
               </button>
             </div>
           </div>
         )}
-        {p.seat !== 'dummy' && (
+        {player.seat !== 'dummy' && (
           <div className="zones">
-            {p.seat !== 'horde' && (
+            {player.seat !== 'horde' && (
               <span>
-                Hand <b>{p.hand.length}</b>
+                Hand <b>{player.hand.length}</b>
               </span>
             )}
-            {p.seat !== 'horde' && !mineSeat && (
+            {player.seat !== 'horde' && !mineSeat && (
               <span>
-                Library <b>{p.library.length}</b>
+                Library <b>{player.library.length}</b>
               </span>
             )}
             <button onClick={() => view('graveyard')}>
-              Graveyard <b>{p.graveyard.length}</b>
+              Graveyard <b>{player.graveyard.length}</b>
             </button>
-            {p.exile.length > 0 && (
+            {player.exile.length > 0 && (
               <button onClick={() => view('exile')}>
-                Exile <b>{p.exile.length}</b>
+                Exile <b>{player.exile.length}</b>
               </button>
             )}
-            <button className="more" onClick={onMenu} aria-label={`More for ${p.name}`}>
+            <button className="more" onClick={onMenu} aria-label={`More for ${player.name}`}>
               {cp.phone ? 'More' : 'Change by hand'}
             </button>
           </div>
@@ -1281,14 +1325,14 @@ function Seat({
         {mineSeat && (
           <div className="mana">
             <span>
-              Mana <b>{manaAvailable(g, p.id)}</b>
+              Mana <b>{manaAvailable(game, player.id)}</b>
             </span>
             {pool.map(([c, n]) => (
               <Pips key={c} cost={Array(n).fill(c)} />
             ))}
           </div>
         )}
-        {Object.entries(p.counters)
+        {Object.entries(player.counters)
           .filter(([, n]) => n > 0)
           .map(([k, n]) => (
             <span
@@ -1302,12 +1346,12 @@ function Seat({
           ))}
         {dmg.map(([id, n]) => (
           <span key={id} className="cd" title="21 commander damage from one commander knocks a player out">
-            {nameOf(g, +id).split(',')[0]} {n}/21
+            {nameOf(game, +id).split(',')[0]} {n}/21
           </span>
         ))}
-        {p.command.length > 0 && (
+        {player.command.length > 0 && (
           <div className="cz">
-            {p.command.map((id) => (
+            {player.command.map((id) => (
               <button
                 key={id}
                 data-ids={`c${id}`}
@@ -1321,10 +1365,10 @@ function Seat({
                 onContextMenu={(e) => cp.context(id, e)}
                 onMouseEnter={(e) => cp.over(id, e)}
                 onMouseLeave={cp.out}
-                aria-label={`Commander: ${nameOf(g, id)}`}
+                aria-label={`Commander: ${nameOf(game, id)}`}
               >
-                <CardImage def={g.cards[id].def} />
-                {(p.cast[id] ?? 0) > 0 && <em>+{2 * p.cast[id]}</em>}
+                <CardImage def={game.cards[id].def} />
+                {(player.timesCast[id] ?? 0) > 0 && <em>+{2 * player.timesCast[id]}</em>}
               </button>
             ))}
           </div>
@@ -1341,17 +1385,17 @@ function Seat({
   );
 }
 /** Room for a row, by how many different piles it holds. */
-const share = (cs: CardInst[]) => Math.max(2, new Set(cs.map((c) => `${c.def}${c.tapped}`)).size);
+const share = (cards: Card[]) => Math.max(2, new Set(cards.map((card) => `${card.def}${card.tapped}`)).size);
 const MAT: Record<string, string> = { W: '#8d8462', U: '#2f5d83', B: '#4b3f55', R: '#8a3b2c', G: '#2f6446' };
-const mat = (p: Player) =>
-  p.identity.length
-    ? `linear-gradient(100deg, ${(p.identity.length > 1 ? p.identity : [p.identity[0], p.identity[0]]).map((c) => MAT[c]).join(', ')})`
-    : p.seat === 'horde'
+const mat = (player: Player) =>
+  player.identity.length
+    ? `linear-gradient(100deg, ${(player.identity.length > 1 ? player.identity : [player.identity[0], player.identity[0]]).map((c) => MAT[c]).join(', ')})`
+    : player.seat === 'horde'
       ? 'linear-gradient(100deg, #45503a, #3d3346)'
       : 'linear-gradient(100deg, #44474a, #44474a)';
 
-function Row({ cs, ...cp }: CP & { cs: CardInst[] }) {
-  const { g } = cp;
+function Row({ cs: cards, ...cp }: CP & { cs: Card[] }) {
+  const { g: game } = cp;
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
   useLayoutEffect(() => {
@@ -1361,37 +1405,37 @@ function Row({ cs, ...cp }: CP & { cs: CardInst[] }) {
     return () => o.disconnect();
   }, []);
   // Identical cards share one pile, so a goblin swarm stays readable.
-  const worn = new Map<number, CardInst[]>();
-  for (const c of permanents(g))
-    if (c.attached !== null) worn.set(c.attached, [...(worn.get(c.attached) ?? []), c]);
-  const groups = new Map<string, CardInst[]>();
-  for (const c of cs) {
+  const worn = new Map<number, Card[]>();
+  for (const card of permanents(game))
+    if (card.attached !== null) worn.set(card.attached, [...(worn.get(card.attached) ?? []), card]);
+  const groups = new Map<string, Card[]>();
+  for (const card of cards) {
     const k = [
-      c.def,
-      c.face,
-      c.tapped,
-      isType(c, 'Creature') && c.sick,
-      JSON.stringify(c.counters),
-      c.dmg,
-      c.tp,
-      c.tt,
-      c.tkw.join(),
-      c.attached,
-      c.commander,
-      JSON.stringify(c.attacking),
-      c.blocking,
-      cp.atk[c.id]?.id,
-      cp.blk[c.id],
-      cp.holding === c.id,
-      cp.aim === c.id,
-      cp.glow.has(c.id),
-      cp.picked.some((t) => t.t === 'card' && t.id === c.id),
-      worn.has(c.id) ? c.id : '',
+      card.def,
+      card.face,
+      card.tapped,
+      isType(card, 'Creature') && card.summoningSick,
+      JSON.stringify(card.counters),
+      card.damage,
+      card.tempPower,
+      card.tempToughness,
+      card.tempKeywords.join(),
+      card.attached,
+      card.commander,
+      JSON.stringify(card.attacking),
+      card.blocking,
+      cp.atk[card.id]?.id,
+      cp.blk[card.id],
+      cp.holding === card.id,
+      cp.aim === card.id,
+      cp.glow.has(card.id),
+      cp.picked.some((target) => target.kind === 'card' && target.id === card.id),
+      worn.has(card.id) ? card.id : '',
     ].join('|');
-    groups.set(k, [...(groups.get(k) ?? []), c]);
+    groups.set(k, [...(groups.get(k) ?? []), card]);
   }
   const gs = [...groups.values()];
-  const units = gs.reduce((a, x) => a + (x[0].tapped ? 1.36 : 1), 0);
+  const units = gs.reduce((a, group) => a + (group[0].tapped ? 1.36 : 1), 0);
   const gap = 8;
   const cw = Math.max(
     26,
@@ -1399,66 +1443,70 @@ function Row({ cs, ...cp }: CP & { cs: CardInst[] }) {
   );
   return (
     <div className="row" ref={ref} style={{ '--cw': `${cw}px` } as React.CSSProperties}>
-      {gs.map((x) => {
-        const c = x[0];
-        const F = faceOf(c);
-        const cr = isType(c, 'Creature');
-        const s = cr ? stats(g, c) : null;
-        const opt = x.find((y) => cp.isOpt({ t: 'card', id: y.id }));
-        const on = opt ?? c;
-        const up = s && (s.p !== F.p || s.t !== F.t || c.dmg > 0);
-        const wr = worn.get(c.id);
+      {gs.map((group) => {
+        const card = group[0];
+        const face = faceOf(card);
+        const cr = isType(card, 'Creature');
+        const stats = cr ? statsOf(game, card) : null;
+        const other = group.find((permanent) => cp.isOpt({ kind: 'card', id: permanent.id }));
+        const on = other ?? card;
+        const up =
+          stats && (stats.power !== face.power || stats.toughness !== face.toughness || card.damage > 0);
+        const others = worn.get(card.id);
         const cls = [
-          opt && 'opt',
-          cp.picked.some((t) => t.t === 'card' && t.id === c.id) && 'sel',
-          cp.atk[c.id] || c.attacking ? 'atk' : '',
-          cp.blk[c.id] !== undefined || c.blocking !== null ? 'blk' : '',
-          cp.holding === c.id && 'sel',
-          cp.aim === c.id && 'atk',
-          cp.glow.has(c.id) && 'hint',
-          c.tapped && 'tapped',
-          ((v) => v && `arrive${v.stamp % 2} ${c.token && !cr ? 'coin' : ''}`)(
-            x.map((y) => cp.fx.arrive.get(y.id)).findLast(Boolean),
+          other && 'opt',
+          cp.picked.some((target) => target.kind === 'card' && target.id === card.id) && 'sel',
+          cp.atk[card.id] || card.attacking ? 'atk' : '',
+          cp.blk[card.id] !== undefined || card.blocking !== null ? 'blk' : '',
+          cp.holding === card.id && 'sel',
+          cp.aim === card.id && 'atk',
+          cp.glow.has(card.id) && 'hint',
+          card.tapped && 'tapped',
+          ((v) => v && `arrive${v.stamp % 2} ${card.token && !cr ? 'coin' : ''}`)(
+            group.map((permanent) => cp.fx.arrive.get(permanent.id)).findLast(Boolean),
           ),
         ]
           .filter(Boolean)
           .join(' ');
         return (
           <button
-            key={c.id}
+            key={card.id}
             className={`pc ${cls}`}
-            data-ids={x.map((y) => `c${y.id}`).join(' ')}
+            data-ids={group.map((permanent) => `c${permanent.id}`).join(' ')}
             onClick={(e) => {
               e.stopPropagation();
               cp.click(on.id, e);
             }}
-            onContextMenu={(e) => cp.context(c.id, e)}
-            onMouseEnter={(e) => cp.over(c.id, e)}
+            onContextMenu={(e) => cp.context(card.id, e)}
+            onMouseEnter={(e) => cp.over(card.id, e)}
             onMouseLeave={cp.out}
-            aria-label={`${F.name}${x.length > 1 ? `, ${x.length} copies` : ''}${s ? `, ${s.p}/${s.t}` : ''}${c.tapped ? ', tapped' : ''}`}
+            aria-label={`${face.name}${group.length > 1 ? `, ${group.length} copies` : ''}${stats ? `, ${stats.power}/${stats.toughness}` : ''}${card.tapped ? ', tapped' : ''}`}
           >
             <span className="face">
-              <CardImage def={c.def} face={c.face} />
+              <CardImage def={card.def} face={card.face} />
             </span>
-            {x.length > 1 && <em className="qty">×{x.length}</em>}
-            {s && (
+            {group.length > 1 && <em className="qty">×{group.length}</em>}
+            {stats && (
               <em className={`ptb ${up ? 'up' : ''}`}>
-                {s.p}/{s.t - c.dmg}
+                {stats.power}/{stats.toughness - card.damage}
               </em>
             )}
-            {F.loyalty !== undefined && !cr && <em className="ptb">{c.counters.loyalty ?? 0}</em>}
-            {cr && c.sick && c.ctrl === g.active && !stats(g, c).kw.has('haste') && (
-              <em className="tag">New</em>
-            )}
-            {c.commander && <em className="tag cmd">Commander</em>}
-            {Object.entries(c.counters)
+            {face.loyalty !== undefined && !cr && <em className="ptb">{card.counters.loyalty ?? 0}</em>}
+            {cr &&
+              card.summoningSick &&
+              card.controller === game.active &&
+              !statsOf(game, card).keywords.has('haste') && <em className="tag">New</em>}
+            {card.commander && <em className="tag cmd">Commander</em>}
+            {Object.entries(card.counters)
               .filter(([k, n]) => n > 0 && k !== 'loyalty')
               .map(([k, n]) => (
                 <em key={k} className="ctr">
                   {n} {k}
                 </em>
               ))}
-            {wr && <em className="ctr">{wr.map((z) => nameOf(g, z.id)).join(', ')}</em>}
+            {others && (
+              <em className="ctr">{others.map((permanent) => nameOf(game, permanent.id)).join(', ')}</em>
+            )}
           </button>
         );
       })}
@@ -1467,34 +1515,34 @@ function Row({ cs, ...cp }: CP & { cs: CardInst[] }) {
 }
 
 // ---------- small pieces ----------
-function ZoomCard({ z, g, close }: { z: Zoom; g: Game; close?: () => void }) {
-  const d = getDef(z.def);
-  const F = d.faces[z.face] ?? d.faces[0];
-  const c = z.id !== undefined ? g.cards[z.id] : undefined;
-  const s = c && c.zone === 'battlefield' && isType(c, 'Creature') ? stats(g, c) : null;
-  const kws = s
-    ? [...new Set([...keywordsIn(F.text).map(([k]) => k), ...s.kw])]
-    : keywordsIn(F.text).map(([k]) => k);
+function ZoomCard({ z, g: game, close }: { z: Zoom; g: Game; close?: () => void }) {
+  const definition = getDef(z.def);
+  const face = definition.faces[z.face] ?? definition.faces[0];
+  const card = z.id !== undefined ? game.cards[z.id] : undefined;
+  const stats = card && card.zone === 'battlefield' && isType(card, 'Creature') ? statsOf(game, card) : null;
+  const kws = stats
+    ? [...new Set([...keywordsIn(face.text).map(([k]) => k), ...stats.keywords])]
+    : keywordsIn(face.text).map(([k]) => k);
   const help = kws.flatMap((k) => {
     const h = keywordsIn(k)[0];
     return h ? [h] : [];
   });
-  const hand = [...F.script.unread];
-  JSON.stringify(F.script, (k, v) => {
+  const hand = [...face.script.unread];
+  JSON.stringify(face.script, (k, v) => {
     if (v && v.op === 'manual') hand.push(v.text);
     return v;
   });
   return (
     <div className={`zoom ${z.left ? 'l' : 'r'}`} onClick={close}>
-      <CardImage def={d} face={z.face} size="large" />
-      {(s || help.length > 0 || hand.length > 0) && (
+      <CardImage def={definition} face={z.face} size="large" />
+      {(stats || help.length > 0 || hand.length > 0) && (
         <div className="zinfo">
-          {s && c && (
+          {stats && card && (
             <p>
               <b>
-                Now {s.p}/{s.t}
+                Now {stats.power}/{stats.toughness}
               </b>
-              {c.dmg ? `, ${c.dmg} damage this turn` : ''}
+              {card.damage ? `, ${card.damage} damage this turn` : ''}
             </p>
           )}
           {help.slice(0, 5).map(([k, t]) => (
@@ -1511,7 +1559,7 @@ function ZoomCard({ z, g, close }: { z: Zoom; g: Game; close?: () => void }) {
 function Popup({
   phone,
   m,
-  g,
+  g: game,
   me,
   play,
   use,
@@ -1524,7 +1572,7 @@ function Popup({
   me: number;
   play: (id: number, f?: number) => void;
   use: (id: number, i: number) => void;
-  act: (f: (g: Game) => Why | void) => void;
+  act: (f: (g: Game) => Verdict | void) => void;
   token: (p: number) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -1532,7 +1580,8 @@ function Popup({
   const [byHand, setByHand] = useState(
     m.p !== undefined ||
       (m.id !== undefined &&
-        (g.cards[m.id].ctrl !== me || !['hand', 'command', 'battlefield'].includes(g.cards[m.id].zone))),
+        (game.cards[m.id].controller !== me ||
+          !['hand', 'command', 'battlefield'].includes(game.cards[m.id].zone))),
   );
   useLayoutEffect(() => {
     const r = ref.current!.getBoundingClientRect();
@@ -1541,56 +1590,61 @@ function Popup({
       top: Math.max(8, Math.min(m.y, innerHeight - r.height - 8)),
     });
   }, [m, byHand]);
-  const H = (label: string, a: Manual) => (
-    <button key={label} onClick={() => act((s) => manual(s, a))}>
+  const H = (label: string, change: HandChange) => (
+    <button key={label} onClick={() => act((state) => changeByHand(state, change))}>
       {label}
     </button>
   );
   if (m.p !== undefined) {
-    const p = g.players[m.p];
-    const cmds = g.players.flatMap((o) =>
-      o.id === p.id ? [] : Object.values(g.cards).filter((c) => c.commander && c.owner === o.id),
+    const player = game.players[m.p];
+    const cmds = game.players.flatMap((rival) =>
+      rival.id === player.id
+        ? []
+        : Object.values(game.cards).filter((other) => other.commander && other.owner === rival.id),
     );
     return (
       <div className="menu" ref={ref} style={phone ? undefined : pos} onClick={(e) => e.stopPropagation()}>
-        <b>{p.name}</b>
+        <b>{player.name}</b>
         <div className="pair">
-          {H('−5 life', { m: 'life', p: p.id, n: -5 })}
-          {H('−1 life', { m: 'life', p: p.id, n: -1 })}
-          {H('+1 life', { m: 'life', p: p.id, n: 1 })}
-          {H('+5 life', { m: 'life', p: p.id, n: 5 })}
+          {H('−5 life', { change: 'life', player: player.id, amount: -5 })}
+          {H('−1 life', { change: 'life', player: player.id, amount: -1 })}
+          {H('+1 life', { change: 'life', player: player.id, amount: 1 })}
+          {H('+5 life', { change: 'life', player: player.id, amount: 5 })}
         </div>
-        {H('Draw a card', { m: 'draw', p: p.id, n: 1 })}
-        {H('Mill a card', { m: 'mill', p: p.id, n: 1 })}
+        {H('Draw a card', { change: 'draw', player: player.id, amount: 1 })}
+        {H('Mill a card', { change: 'mill', player: player.id, amount: 1 })}
         {(['poison', 'energy', 'experience'] as const).map((k) => (
           <div key={k} className="pair">
-            {H(`+1 ${k}`, { m: 'pcounter', p: p.id, kind: k, n: 1 })}
-            {(p.counters[k] ?? 0) > 0 && H(`−1 ${k}`, { m: 'pcounter', p: p.id, kind: k, n: -1 })}
+            {H(`+1 ${k}`, { change: 'playerCounter', player: player.id, kind: k, amount: 1 })}
+            {(player.counters[k] ?? 0) > 0 &&
+              H(`−1 ${k}`, { change: 'playerCounter', player: player.id, kind: k, amount: -1 })}
           </div>
         ))}
-        {H('Shuffle library', { m: 'shuffle', p: p.id })}
-        {H('Untap everything', { m: 'untapAll', p: p.id })}
-        {H('Create a Treasure', { m: 'token', p: p.id, tok: thing('Treasure') })}
-        <button onClick={() => token(p.id)}>Create tokens…</button>
+        {H('Shuffle library', { change: 'shuffle', player: player.id })}
+        {H('Untap everything', { change: 'untapAll', player: player.id })}
+        {H('Create a Treasure', { change: 'token', player: player.id, token: thing('Treasure') })}
+        <button onClick={() => token(player.id)}>Create tokens…</button>
         <div className="pair">
           {['W', 'U', 'B', 'R', 'G', 'C'].map((c) => (
             <button
               key={c}
               title={`Add one ${COLOR_NAME[c]} mana`}
               aria-label={`Add one ${COLOR_NAME[c]} mana`}
-              onClick={() => act((s) => manual(s, { m: 'mana', p: p.id, c }))}
+              onClick={() =>
+                act((state) => changeByHand(state, { change: 'mana', player: player.id, color: c }))
+              }
             >
               <Pips cost={[c]} />
             </button>
           ))}
         </div>
-        {cmds.map((c) => (
-          <Fragment key={c.id}>
-            {H(`+1 commander damage from ${nameOf(g, c.id).split(',')[0]}`, {
-              m: 'cmd',
-              p: p.id,
-              id: c.id,
-              n: 1,
+        {cmds.map((other) => (
+          <Fragment key={other.id}>
+            {H(`+1 commander damage from ${nameOf(game, other.id).split(',')[0]}`, {
+              change: 'commanderDamage',
+              player: player.id,
+              id: other.id,
+              amount: 1,
             })}
           </Fragment>
         ))}
@@ -1598,18 +1652,18 @@ function Popup({
     );
   }
   const id = m.id!;
-  const c = g.cards[id];
-  const d = getDef(c.def);
-  const mineC = c.ctrl === me;
-  const Btn = ({ t, w, go }: { t: React.ReactNode; w: Why; go: () => void }) => (
-    <button disabled={!w.ok} onClick={go}>
+  const card = game.cards[id];
+  const definition = getDef(card.def);
+  const mineC = card.controller === me;
+  const Btn = ({ t, w: verdict, go }: { t: React.ReactNode; w: Verdict; go: () => void }) => (
+    <button disabled={!verdict.ok} onClick={go}>
       {t}
-      {!w.ok && <small>{w.why}</small>}
+      {!verdict.ok && <small>{verdict.why}</small>}
     </button>
   );
-  const cr = isType(c, 'Creature');
-  const bf = c.zone === 'battlefield';
-  const hosts = permanents(g).filter((x) => isType(x, 'Creature') && x.id !== id);
+  const cr = isType(card, 'Creature');
+  const bf = card.zone === 'battlefield';
+  const hosts = permanents(game).filter((other) => isType(other, 'Creature') && other.id !== id);
   return (
     <div
       className={`menu ${phone ? 'withcard' : ''}`}
@@ -1617,50 +1671,52 @@ function Popup({
       style={phone ? undefined : pos}
       onClick={(e) => e.stopPropagation()}
     >
-      {phone && <CardImage def={c.def} face={c.face} size="large" />}
+      {phone && <CardImage def={card.def} face={card.face} size="large" />}
       <div className="mlist">
-        <b>{nameOf(g, id)}</b>
+        <b>{nameOf(game, id)}</b>
         {!byHand && (
           <>
             {mineC &&
-              (c.zone === 'hand' || c.zone === 'command') &&
-              (d.layout === 'modal_dfc' ? d.faces : d.faces.slice(0, 1)).map((F, f) => (
-                <Btn
-                  key={f}
-                  t={
-                    <>
-                      {F.types.includes('Land') ? 'Play' : 'Cast'} {F.name}{' '}
-                      <Pips cost={F.types.includes('Land') ? [] : costOf(g, me, c, f)} />
-                    </>
-                  }
-                  w={F.types.includes('Land') ? canPlayLand(g, me, id, f) : canCast(g, me, id, f)}
-                  go={() => play(id, f)}
-                />
-              ))}
+              (card.zone === 'hand' || card.zone === 'command') &&
+              (definition.layout === 'modal_dfc' ? definition.faces : definition.faces.slice(0, 1)).map(
+                (face, f) => (
+                  <Btn
+                    key={f}
+                    t={
+                      <>
+                        {face.types.includes('Land') ? 'Play' : 'Cast'} {face.name}{' '}
+                        <Pips cost={face.types.includes('Land') ? [] : manaCostOf(game, me, card, f)} />
+                      </>
+                    }
+                    w={face.types.includes('Land') ? canPlayLand(game, me, id, f) : canCast(game, me, id, f)}
+                    go={() => play(id, f)}
+                  />
+                ),
+              )}
             {mineC &&
-              abilitiesOf(g, c).map(({ a, i }) => (
+              abilitiesOf(game, card).map(({ a, i }) => (
                 <Btn
                   key={i}
-                  t={a.text.replace(/~/g, nameOf(g, id))}
-                  w={canActivate(g, me, id, i)}
+                  t={a.text.replace(/~/g, nameOf(game, id))}
+                  w={canActivate(game, me, id, i)}
                   go={() => use(id, i)}
                 />
               ))}
             {mineC &&
               bf &&
-              faceOf(c).script.mana.flatMap((a, i) =>
-                (a.cost.tap && c.tapped) || !manaOn(g, c, a)
+              faceOf(card).script.mana.flatMap((a, i) =>
+                (a.cost.tap && card.tapped) || !manaAbilityUsable(game, card, a)
                   ? []
-                  : [...new Set(a.units.flatMap((u) => abilityColors(g, me, u)))].map((col) => (
+                  : [...new Set(a.units.flatMap((u) => abilityColors(game, me, u)))].map((col) => (
                       <button
                         key={`${i}${col}`}
                         onClick={() =>
-                          act((s) => {
-                            tapMana(s, id, i, col);
+                          act((state) => {
+                            tapMana(state, id, i, col);
                           })
                         }
                       >
-                        {a.cost.sac ? 'Sacrifice for' : a.cost.discard ? 'Discard for' : 'Tap for'}{' '}
+                        {a.cost.sacrifice ? 'Sacrifice for' : a.cost.discard ? 'Discard for' : 'Tap for'}{' '}
                         <Pips
                           cost={
                             a.units.length > 1 && a.units.every((u) => u[0] === col)
@@ -1671,66 +1727,78 @@ function Popup({
                       </button>
                     )),
               )}
-            {faceOf(c).script.unread.length > 0 && (
-              <p className="dim">By hand: {faceOf(c).script.unread.join(' ').replace(/~/g, nameOf(g, id))}</p>
+            {faceOf(card).script.unread.length > 0 && (
+              <p className="dim">
+                By hand: {faceOf(card).script.unread.join(' ').replace(/~/g, nameOf(game, id))}
+              </p>
             )}
             <button onClick={() => setByHand(true)}>Change by hand…</button>
           </>
         )}
         {byHand && (
           <>
-            {bf && H(c.tapped ? 'Untap' : 'Tap', { m: 'tap', id })}
+            {bf && H(card.tapped ? 'Untap' : 'Tap', { change: 'tap', id })}
             {bf && (
               <div className="pair">
-                {H('+1/+1 counter', { m: 'counter', id, kind: '+1/+1', n: 1 })}
-                {H('Remove one', { m: 'counter', id, kind: '+1/+1', n: -1 })}
+                {H('+1/+1 counter', { change: 'counter', id, kind: '+1/+1', amount: 1 })}
+                {H('Remove one', { change: 'counter', id, kind: '+1/+1', amount: -1 })}
               </div>
             )}
             {bf && cr && (
               <div className="pair">
-                {H('+1/+1 this turn', { m: 'pump', id, p: 1, t: 1 })}
-                {H('1 damage', { m: 'damage', id, n: 1 })}
+                {H('+1/+1 this turn', { change: 'pump', id, power: 1, toughness: 1 })}
+                {H('1 damage', { change: 'damage', id, amount: 1 })}
               </div>
             )}
-            {bf && faceOf(c).loyalty !== undefined && (
+            {bf && faceOf(card).loyalty !== undefined && (
               <div className="pair">
-                {H('+1 loyalty', { m: 'counter', id, kind: 'loyalty', n: 1 })}
-                {H('−1 loyalty', { m: 'counter', id, kind: 'loyalty', n: -1 })}
+                {H('+1 loyalty', { change: 'counter', id, kind: 'loyalty', amount: 1 })}
+                {H('−1 loyalty', { change: 'counter', id, kind: 'loyalty', amount: -1 })}
               </div>
             )}
-            {bf && H('Destroy or sacrifice', { m: 'destroy', id })}
-            {!bf && H('Put onto the battlefield', { m: 'move', id, to: 'battlefield', ctrl: me })}
-            {c.zone !== 'hand' &&
-              H(c.zone === 'library' ? 'Put into hand' : "Return to owner's hand", {
-                m: 'move',
+            {bf && H('Destroy or sacrifice', { change: 'destroy', id })}
+            {!bf && H('Put onto the battlefield', { change: 'move', id, to: 'battlefield', controller: me })}
+            {card.zone !== 'hand' &&
+              H(card.zone === 'library' ? 'Put into hand' : "Return to owner's hand", {
+                change: 'move',
                 id,
                 to: 'hand',
               })}
-            {!bf && c.zone !== 'graveyard' && H('Put in the graveyard', { m: 'move', id, to: 'graveyard' })}
-            {c.zone !== 'exile' && H('Exile', { m: 'move', id, to: 'exile' })}
-            {H('Top of library', { m: 'move', id, to: 'library' })}
-            {H('Bottom of library', { m: 'move', id, to: 'library', bottom: true })}
-            {bf && H('Create a token copy', { m: 'copy', id })}
-            {bf && c.ctrl !== me && H('Take control', { m: 'control', id, p: me })}
+            {!bf &&
+              card.zone !== 'graveyard' &&
+              H('Put in the graveyard', { change: 'move', id, to: 'graveyard' })}
+            {card.zone !== 'exile' && H('Exile', { change: 'move', id, to: 'exile' })}
+            {H('Top of library', { change: 'move', id, to: 'library' })}
+            {H('Bottom of library', { change: 'move', id, to: 'library', bottom: true })}
+            {bf && H('Create a token copy', { change: 'copy', id })}
+            {bf && card.controller !== me && H('Take control', { change: 'control', id, player: me })}
             {bf &&
-              c.ctrl === me &&
-              opps(g, me).map((o) => (
-                <Fragment key={o.id}>{H(`Give to ${o.name}`, { m: 'control', id, p: o.id })}</Fragment>
+              card.controller === me &&
+              opponents(game, me).map((player) => (
+                <Fragment key={player.id}>
+                  {H(`Give to ${player.name}`, { change: 'control', id, player: player.id })}
+                </Fragment>
               ))}
-            {d.faces.length > 1 && bf && H('Turn over', { m: 'flip', id })}
+            {definition.faces.length > 1 && bf && H('Turn over', { change: 'flip', id })}
             {bf && !cr && hosts.length > 0 && (
               <label>
                 Attach to
                 <select
-                  value={c.attached ?? ''}
+                  value={card.attached ?? ''}
                   onChange={(e) =>
-                    act((s) => manual(s, { m: 'attach', id, to: e.target.value ? +e.target.value : null }))
+                    act((state) =>
+                      changeByHand(state, {
+                        change: 'attach',
+                        id,
+                        to: e.target.value ? +e.target.value : null,
+                      }),
+                    )
                   }
                 >
                   <option value="">Nothing</option>
-                  {hosts.map((h) => (
-                    <option key={h.id} value={h.id}>
-                      {nameOf(g, h.id)} ({g.players[h.ctrl].name})
+                  {hosts.map((other) => (
+                    <option key={other.id} value={other.id}>
+                      {nameOf(game, other.id)} ({game.players[other.controller].name})
                     </option>
                   ))}
                 </select>
@@ -1780,7 +1848,7 @@ function Sim({ r, done, pick, mode }: { r: SimResult | null; done: boolean; pick
   );
 }
 function Log({
-  g,
+  g: game,
   over,
   out,
 }: {
@@ -1792,27 +1860,30 @@ function Log({
   useEffect(() => {
     const e = ref.current;
     if (e) e.scrollTop = e.scrollHeight;
-  }, [g.log.at(-1)?.n]);
+  }, [game.log.at(-1)?.number]);
   return (
     <ol className="log" ref={ref} tabIndex={0} aria-label="Game log">
-      {g.log.slice(-160).map((l) => (
+      {game.log.slice(-160).map((line) => (
         <li
-          key={l.n}
-          className={/^Turn \d+:/.test(l.text) ? 'turn' : ''}
-          data-p={l.p}
-          onMouseEnter={l.card !== undefined && g.cards[l.card] ? (e) => over(l.card!, e) : undefined}
+          key={line.number}
+          className={/^Turn \d+:/.test(line.text) ? 'turn' : ''}
+          data-p={line.player}
+          onMouseEnter={
+            line.card !== undefined && game.cards[line.card] ? (e) => over(line.card!, e) : undefined
+          }
           onMouseLeave={out}
         >
-          {/^Turn \d+:/.test(l.text) ? (
-            l.text
+          {/^Turn \d+:/.test(line.text) ? (
+            line.text
           ) : /^(plays|casts|draws|uses|attacks|blocks|gains|loses|mills|takes|creates|discards|puts|returns|searches|scries|surveils|counters|attaches|pays|wins|gets|will|is) /.test(
-              l.text,
+              line.text,
             ) ? (
             <>
-              <b>{g.players[l.p].name}</b> {g.players[l.p].name === 'You' ? you(l.text) : l.text}
+              <b>{game.players[line.player].name}</b>{' '}
+              {game.players[line.player].name === 'You' ? you(line.text) : line.text}
             </>
           ) : (
-            l.text
+            line.text
           )}
         </li>
       ))}
@@ -1875,18 +1946,18 @@ const thing = (name: string): TokenSpec => ({
   name,
   colors: [],
   types: ['Artifact'],
-  subs: [name],
-  kw: [],
+  subtypes: [name],
+  keywords: [],
   text: TOKEN_TEXT[name],
 });
-const beast = (name: string, p: number, t: number, c: string, kw: string[] = []): TokenSpec => ({
+const beast = (name: string, playerId: number, t: number, c: string, kw: string[] = []): TokenSpec => ({
   name,
-  p,
-  t,
+  power: playerId,
+  toughness: t,
   colors: [c],
   types: ['Creature'],
-  subs: [name],
-  kw,
+  subtypes: [name],
+  keywords: kw,
 });
 const PRESETS: TokenSpec[] = [
   thing('Treasure'),
@@ -1921,12 +1992,12 @@ function TokenBox({
           go(
             {
               name: n,
-              p: f.p,
-              t: f.t,
+              power: f.p,
+              toughness: f.t,
               colors: f.c === 'C' ? [] : [f.c],
               types: ['Creature'],
-              subs: n.split(' '),
-              kw: f.kw
+              subtypes: n.split(' '),
+              keywords: f.kw
                 .toLowerCase()
                 .split(',')
                 .map((x) => x.trim())
@@ -1938,15 +2009,15 @@ function TokenBox({
       >
         <h2>Create tokens</h2>
         <div className="rowbtns">
-          {PRESETS.map((t) => (
+          {PRESETS.map((spec) => (
             <button
               type="button"
-              key={t.name}
+              key={spec.name}
               className="btn"
-              onClick={() => go(t, Math.max(1, Math.min(40, f.n)))}
+              onClick={() => go(spec, Math.max(1, Math.min(40, f.n)))}
             >
-              {t.p !== undefined && `${t.p}/${t.t} `}
-              {t.name}
+              {spec.power !== undefined && `${spec.power}/${spec.toughness} `}
+              {spec.name}
             </button>
           ))}
         </div>

@@ -4,11 +4,11 @@ import { parseScript, symbols } from './parse.ts';
 
 const defs = new Map<string, CardDef>();
 export const getDef = (id: string): CardDef => {
-  const d = defs.get(id);
-  if (!d) throw new Error(`Unknown card ${id}`);
-  return d;
+  const definition = defs.get(id);
+  if (!definition) throw new Error(`Unknown card ${id}`);
+  return definition;
 };
-export const allRaw = (): RawCard[] => [...defs.values()].map((d) => d.raw);
+export const allRaw = (): RawCard[] => [...defs.values()].map((definition) => definition.raw);
 
 const SUPERS = ['Legendary', 'Basic', 'Snow', 'World'];
 const num = (s?: string) =>
@@ -28,13 +28,13 @@ function face(f: RawFace, colors?: string[]): Face {
     costText: f.mana_cost ?? '',
     typeLine: f.type_line ?? '',
     text: f.oracle_text ?? '',
-    supers: words.filter((w) => SUPERS.includes(w)),
+    supertypes: words.filter((w) => SUPERS.includes(w)),
     types: words.filter((w) => !SUPERS.includes(w)),
-    subs: r.split(' ').filter(Boolean),
+    subtypes: r.split(' ').filter(Boolean),
     colors: f.colors ?? colors ?? ['W', 'U', 'B', 'R', 'G'].filter((c) => cost.some((s) => s.includes(c))),
-    p: num(f.power),
-    t: num(f.toughness),
-    ptText: f.power !== undefined ? `${f.power}/${f.toughness}` : undefined,
+    power: num(f.power),
+    toughness: num(f.toughness),
+    powerToughness: f.power !== undefined ? `${f.power}/${f.toughness}` : undefined,
     loyalty: num(f.loyalty),
     script: parseScript(f.name, f.type_line ?? '', f.oracle_text ?? ''),
   };
@@ -49,40 +49,40 @@ export function define(raw: RawCard): CardDef {
   if (raw.keywords && faces.length === 1)
     for (const k of raw.keywords.map((x) => x.toLowerCase()))
       if (k === 'dethrone' && !faces[0].script.keywords.includes(k)) faces[0].script.keywords.push(k);
-  const d: CardDef = {
+  const definition: CardDef = {
     id: raw.id,
     name: raw.name,
-    mv: raw.cmc ?? costValue(faces[0].cost),
+    manaValue: raw.cmc ?? costValue(faces[0].cost),
     identity: raw.color_identity ?? [],
     layout: raw.layout ?? 'normal',
     faces,
     raw,
     token: raw.token,
   };
-  defs.set(raw.id, d);
-  return d;
+  defs.set(raw.id, definition);
+  return definition;
 }
 
-export function tokenId(t: TokenSpec): string {
-  return `tok:${t.name}:${t.p ?? ''}/${t.t ?? ''}:${t.colors.join('')}:${t.kw.join('+')}`;
+export function tokenId(spec: TokenSpec): string {
+  return `tok:${spec.name}:${spec.power ?? ''}/${spec.toughness ?? ''}:${spec.colors.join('')}:${spec.keywords.join('+')}`;
 }
-export function defineToken(t: TokenSpec): CardDef {
-  const id = tokenId(t);
+export function defineToken(spec: TokenSpec): CardDef {
+  const id = tokenId(spec);
   const had = defs.get(id);
   if (had) return had;
   const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
   return define({
     id,
-    name: t.name,
+    name: spec.name,
     token: true,
     layout: 'token',
     cmc: 0,
     mana_cost: '',
-    colors: t.colors,
-    color_identity: t.colors,
-    type_line: `${t.types.join(' ')} — ${t.subs.join(' ')}`,
-    oracle_text: t.text ?? (t.kw.length ? cap(t.kw.join(', ')) : ''),
-    power: t.p === undefined ? undefined : String(t.p),
-    toughness: t.t === undefined ? undefined : String(t.t),
+    colors: spec.colors,
+    color_identity: spec.colors,
+    type_line: `${spec.types.join(' ')} — ${spec.subtypes.join(' ')}`,
+    oracle_text: spec.text ?? (spec.keywords.length ? cap(spec.keywords.join(', ')) : ''),
+    power: spec.power === undefined ? undefined : String(spec.power),
+    toughness: spec.toughness === undefined ? undefined : String(spec.toughness),
   });
 }

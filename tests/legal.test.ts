@@ -1,6 +1,6 @@
 // The computer players and the hint button share one brain. Whatever it suggests has to be a legal play.
 import { describe, expect, it } from 'vitest';
-import { doAction, pickAnswer, planAttack, planBlocks, rank } from '../src/engine/ai.ts';
+import { doAction, pickAnswer, planAttack, planBlocks, rankActions } from '../src/engine/ai.ts';
 import {
   answer,
   canActivate,
@@ -9,10 +9,10 @@ import {
   declareAttack,
   declareBlocks,
   newGame,
-  next,
+  endMainPhase,
   waiting,
 } from '../src/engine/game.ts';
-import { canAttack, canBlock, cloneGame, has, sameTarget } from '../src/engine/state.ts';
+import { canAttack, canBlock, cloneGame, hasKeyword, sameTarget } from '../src/engine/state.ts';
 import { hintFor, rightNow } from '../src/engine/teach.ts';
 import { simulate } from '../src/engine/sim.ts';
 import type { Game } from '../src/engine/types.ts';
@@ -91,59 +91,60 @@ const start = (seed: number, n: number, skill: 'easy' | 'normal' = 'normal'): Ga
     })),
   });
 
-function legal(g: Game) {
-  const w = waiting(g)!;
-  const p = w.player;
+function legal(game: Game) {
+  const w = waiting(game)!;
+  const playerId = w.player;
   if (w.kind === 'main')
-    for (const { action: a, score } of rank(g, p)) {
-      if (a.a === 'land') expect(canPlayLand(g, p, a.id, a.face).ok).toBe(true);
-      if (a.a === 'cast') {
-        expect(canCast(g, p, a.id, a.face, a.x).ok).toBe(true);
+    for (const { action: a, score } of rankActions(game, playerId)) {
+      if (a.type === 'land') expect(canPlayLand(game, playerId, a.id, a.face).ok).toBe(true);
+      if (a.type === 'cast') {
+        expect(canCast(game, playerId, a.id, a.face, a.x).ok).toBe(true);
         expect(Number.isFinite(score)).toBe(true);
       }
-      if (a.a === 'use') expect(canActivate(g, p, a.id, a.i, a.x).ok).toBe(true);
+      if (a.type === 'use') expect(canActivate(game, playerId, a.id, a.ability, a.x).ok).toBe(true);
     }
   if (w.kind === 'attack') {
-    const plan = planAttack(g, p);
+    const plan = planAttack(game, playerId);
     for (const a of plan) {
-      expect(canAttack(g, g.cards[a.id])).toBe(true);
-      expect(g.cards[a.id].ctrl).toBe(p);
-      if (a.def.t === 'player') expect(g.players[a.def.id].lost).toBe(false);
-      else expect(g.cards[a.def.id].zone).toBe('battlefield');
+      expect(canAttack(game, game.cards[a.id])).toBe(true);
+      expect(game.cards[a.id].controller).toBe(playerId);
+      if (a.def.kind === 'player') expect(game.players[a.def.id].lost).toBe(false);
+      else expect(game.cards[a.def.id].zone).toBe('battlefield');
     }
     expect(new Set(plan.map((a) => a.id)).size).toBe(plan.length);
   }
   if (w.kind === 'block') {
-    const plan = planBlocks(g, p);
+    const plan = planBlocks(game, playerId);
     expect(new Set(plan.map((b) => b.blocker)).size).toBe(plan.length);
     for (const b of plan) {
-      expect(canBlock(g, g.cards[b.blocker], g.cards[b.attacker])).toBe(true);
-      expect(has(g, g.cards[b.attacker], 'menace')).toBe(false);
+      expect(canBlock(game, game.cards[b.blocker], game.cards[b.attacker])).toBe(true);
+      expect(hasKeyword(game, game.cards[b.attacker], 'menace')).toBe(false);
     }
   }
   if (w.kind === 'prompt') {
-    const q = g.pending!;
-    const a = pickAnswer(g, q);
-    if (q.options?.length && q.kind !== 'mulligan') {
-      const ts = a.targets ?? [];
-      expect(ts.length).toBeGreaterThanOrEqual(Math.min(q.min, q.options.length));
-      expect(ts.length).toBeLessThanOrEqual(q.max);
-      for (const t of ts) expect(q.options.some((o) => sameTarget(o, t))).toBe(true);
-      expect(new Set(ts.map((t) => `${t.t}${t.id}`)).size).toBe(ts.length);
+    const prompt = game.pending!;
+    const a = pickAnswer(game, prompt);
+    if (prompt.options?.length && prompt.kind !== 'mulligan') {
+      const targets = a.targets ?? [];
+      expect(targets.length).toBeGreaterThanOrEqual(Math.min(prompt.min, prompt.options.length));
+      expect(targets.length).toBeLessThanOrEqual(prompt.max);
+      for (const target of targets)
+        expect(prompt.options.some((option) => sameTarget(option, target))).toBe(true);
+      expect(new Set(targets.map((target) => `${target.kind}${target.id}`)).size).toBe(targets.length);
     }
-    if (q.kind === 'mode') expect(a.mode).toBeLessThan(q.modes!.length);
+    if (prompt.kind === 'mode') expect(a.mode).toBeLessThan(prompt.modes!.length);
   }
 }
-function sound(g: Game) {
-  for (const p of g.players)
+function sound(game: Game) {
+  for (const player of game.players)
     for (const z of ['library', 'hand', 'battlefield', 'graveyard', 'exile', 'command'] as const) {
-      expect(new Set(p[z]).size).toBe(p[z].length);
-      for (const id of p[z]) expect(g.cards[id].zone).toBe(z);
+      expect(new Set(player[z]).size).toBe(player[z].length);
+      for (const id of player[z]) expect(game.cards[id].zone).toBe(z);
     }
-  for (const p of g.players) {
-    expect(Object.values(p.pool).every((n) => n >= 0)).toBe(true);
-    expect(Object.values(p.counters).every((n) => n >= 0)).toBe(true);
-    expect(p.lands).toBeLessThanOrEqual(1 + p.extraLands);
+  for (const player of game.players) {
+    expect(Object.values(player.manaPool).every((n) => n >= 0)).toBe(true);
+    expect(Object.values(player.counters).every((n) => n >= 0)).toBe(true);
+    expect(player.landsPlayed).toBeLessThanOrEqual(1 + player.extraLands);
   }
 }
 describe('every suggestion is legal', () => {
@@ -153,69 +154,69 @@ describe('every suggestion is legal', () => {
   ] as const)
     it(`${n} players`, () => {
       for (let seed = 1; seed <= seeds; seed++) {
-        const g = start(seed * 101, n, seed % 3 ? 'normal' : 'easy');
-        for (let i = 0; i < 2500 && !g.over; i++) {
-          const w = waiting(g);
+        const game = start(seed * 101, n, seed % 3 ? 'normal' : 'easy');
+        for (let i = 0; i < 2500 && !game.over; i++) {
+          const w = waiting(game);
           expect(w).not.toBeNull();
-          legal(g);
+          legal(game);
           if (w!.player === 0) {
-            const before = JSON.stringify(g);
-            const h = hintFor(g, 0);
+            const before = JSON.stringify(game);
+            const h = hintFor(game, 0);
             expect(h?.answer.length).toBeGreaterThan(3);
-            expect(rightNow(g, 0).title).not.toBe('');
-            expect(JSON.stringify(g)).toBe(before);
+            expect(rightNow(game, 0).title).not.toBe('');
+            expect(JSON.stringify(game)).toBe(before);
           }
-          if (w!.kind === 'prompt') answer(g, pickAnswer(g, g.pending!));
-          else if (w!.kind === 'attack') declareAttack(g, planAttack(g, w!.player));
-          else if (w!.kind === 'block') declareBlocks(g, w!.player, planBlocks(g, w!.player));
+          if (w!.kind === 'prompt') answer(game, pickAnswer(game, game.pending!));
+          else if (w!.kind === 'attack') declareAttack(game, planAttack(game, w!.player));
+          else if (w!.kind === 'block') declareBlocks(game, w!.player, planBlocks(game, w!.player));
           else {
-            const r = rank(g, w!.player)[0];
-            if (r.action.a === 'pass' || r.score < 1.5) next(g);
-            else expect(doAction(g, w!.player, r.action).ok).toBe(true);
+            const choice = rankActions(game, w!.player)[0];
+            if (choice.action.type === 'pass' || choice.score < 1.5) endMainPhase(game);
+            else expect(doAction(game, w!.player, choice.action).ok).toBe(true);
           }
-          sound(g);
+          sound(game);
         }
-        expect(g.over).toBe(true);
+        expect(game.over).toBe(true);
       }
     });
 });
 it('look-ahead compares attacks and blocks without touching the real game', () => {
   const seen = new Set<string>();
   for (let seed = 1; seed < 12 && seen.size < 3; seed++) {
-    const g = start(seed * 7, 2);
-    for (let i = 0; i < 700 && !g.over && seen.size < 3; i++) {
-      const w = waiting(g)!;
-      if (w.kind !== 'prompt' && !seen.has(w.kind) && g.turn > 6) {
-        const b = JSON.stringify(g);
+    const game = start(seed * 7, 2);
+    for (let i = 0; i < 700 && !game.over && seen.size < 3; i++) {
+      const w = waiting(game)!;
+      if (w.kind !== 'prompt' && !seen.has(w.kind) && game.turn > 6) {
+        const b = JSON.stringify(game);
         let last;
-        for (const r of simulate(g, w.player, { games: 3, turns: 1 })) last = r;
+        for (const r of simulate(game, w.player, { games: 3, turns: 1 })) last = r;
         if (last!.rows.length > 1) {
           seen.add(w.kind);
           expect(last!.rows.every((x) => x.n === 3)).toBe(true);
         }
-        expect(JSON.stringify(g)).toBe(b);
+        expect(JSON.stringify(game)).toBe(b);
       }
-      if (w.kind === 'prompt') answer(g, pickAnswer(g, g.pending!));
-      else if (w.kind === 'attack') declareAttack(g, planAttack(g, w.player));
-      else if (w.kind === 'block') declareBlocks(g, w.player, planBlocks(g, w.player));
+      if (w.kind === 'prompt') answer(game, pickAnswer(game, game.pending!));
+      else if (w.kind === 'attack') declareAttack(game, planAttack(game, w.player));
+      else if (w.kind === 'block') declareBlocks(game, w.player, planBlocks(game, w.player));
       else {
-        const r = rank(g, w.player)[0];
-        if (r.action.a === 'pass') next(g);
-        else doAction(g, w.player, r.action);
+        const choice = rankActions(game, w.player)[0];
+        if (choice.action.type === 'pass') endMainPhase(game);
+        else doAction(game, w.player, choice.action);
       }
     }
   }
   expect([...seen].sort()).toEqual(['attack', 'block', 'main']);
 });
 it('undo copies share nothing with the original', () => {
-  const g = start(5, 2);
-  const c = cloneGame(g);
-  c.players[0].life = 1;
-  c.players[0].counters.poison = 3;
-  c.players[0].hand.pop();
-  Object.values(c.cards)[0].counters.x = 1;
-  expect(g.players[0].life).toBe(40);
-  expect(g.players[0].counters).toEqual({});
-  expect(g.players[0].hand).toHaveLength(7);
-  expect(Object.values(g.cards)[0].counters).toEqual({});
+  const game = start(5, 2);
+  const state = cloneGame(game);
+  state.players[0].life = 1;
+  state.players[0].counters.poison = 3;
+  state.players[0].hand.pop();
+  Object.values(state.cards)[0].counters.x = 1;
+  expect(game.players[0].life).toBe(40);
+  expect(game.players[0].counters).toEqual({});
+  expect(game.players[0].hand).toHaveLength(7);
+  expect(Object.values(game.cards)[0].counters).toEqual({});
 });

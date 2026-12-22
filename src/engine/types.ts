@@ -38,22 +38,22 @@ export type Zone = 'library' | 'hand' | 'battlefield' | 'graveyard' | 'exile' | 
 export interface Filter {
   types?: string[];
   notTypes?: string[];
-  subs?: string[];
-  notSubs?: string[];
-  supers?: string[];
-  notSupers?: string[];
+  subtypes?: string[];
+  notSubtypes?: string[];
+  supertypes?: string[];
+  notSupertypes?: string[];
   colors?: string[];
   notColors?: string[];
-  ctrl?: 'you' | 'opp' | 'notyou';
+  controller?: 'you' | 'opponent' | 'notYou';
   token?: boolean;
   other?: boolean;
-  kw?: string;
-  notKw?: string;
-  minPow?: number;
-  maxPow?: number;
-  minMv?: number;
-  maxMv?: number;
-  maxTou?: number;
+  keyword?: string;
+  notKeyword?: string;
+  minPower?: number;
+  maxPower?: number;
+  minManaValue?: number;
+  maxManaValue?: number;
+  maxToughness?: number;
   tapped?: boolean;
   untapped?: boolean;
   attacking?: boolean;
@@ -64,72 +64,86 @@ export interface Filter {
   allTypes?: boolean;
 }
 
-export type Num =
-  | { k: 'n'; v: number }
-  | { k: 'x' }
-  | { k: 'count'; f: Filter; mul?: number; zone?: 'graveyard' | 'hand' }
-  | { k: 'stat'; s: 'power' | 'toughness' | 'mv'; of: Ref }
-  | { k: 'prev' }
-  | { k: 'opps' };
+export type Amount =
+  | { kind: 'number'; value: number }
+  | { kind: 'x' }
+  | { kind: 'count'; filter: Filter; times?: number; zone?: 'graveyard' | 'hand' }
+  | { kind: 'stat'; stat: 'power' | 'toughness' | 'manaValue'; of: Reference }
+  | { kind: 'previous' }
+  | { kind: 'opponentCount' };
 
 /** Who or what a later clause points back at. */
-export type Ref = 'self' | 'target' | 'trig' | 'first' | 'attached';
+export type Reference = 'self' | 'target' | 'cause' | 'first' | 'attached';
 
-export type Who = 'you' | 'target' | 'targetOpp' | 'eachOpp' | 'each' | 'that' | 'controller' | { p: number };
+export type Who = 'you' | 'target' | 'targetOpponent' | 'eachOpponent' | 'each' | 'that' | 'controller' | { p: number };
 
 export interface TargetSpec {
-  f?: Filter; // permanents
-  players?: 'any' | 'opp'; // players allowed too
-  gy?: { f: Filter; whose: 'you' | 'any' }; // cards in graveyards
+  filter?: Filter; // permanents
+  players?: 'any' | 'opponent'; // players allowed too
+  graveyard?: { filter: Filter; whose: 'you' | 'any' }; // cards in graveyards
   spell?: Filter; // spells on the stack
   min: number;
   max: number;
 }
 
-export type Sel = { sel: 'target'; t: TargetSpec } | { sel: 'all'; f: Filter } | { sel: 'ref'; r: Ref };
+export type Selector =
+  { sel: 'target'; spec: TargetSpec } | { sel: 'all'; filter: Filter } | { sel: 'ref'; ref: Reference };
 
 export type Effect =
-  | { op: 'draw' | 'mill' | 'scry' | 'surveil' | 'gain' | 'lose'; n: Num; who: Who }
-  | { op: 'pcounter'; kind: string; n: Num; who: Who }
-  | { op: 'discard'; n: Num; who: Who; random?: boolean; hand?: boolean }
-  | { op: 'sacrifice'; n: Num; who: Who; f: Filter; greatest?: boolean }
-  | { op: 'damage'; n: Num; to: Sel | { sel: 'who'; who: Who }; from?: Ref; divided?: boolean }
+  | { op: 'draw' | 'mill' | 'scry' | 'surveil' | 'gain' | 'lose'; amount: Amount; who: Who }
+  | { op: 'playerCounter'; kind: string; amount: Amount; who: Who }
+  | { op: 'discard'; amount: Amount; who: Who; random?: boolean; hand?: boolean }
+  | { op: 'sacrifice'; amount: Amount; who: Who; filter: Filter; greatest?: boolean }
   | {
-      op: 'destroy' | 'exile' | 'bounce' | 'tap' | 'untap' | 'steal' | 'tuck' | 'pick' | 'exert' | 'sacIt';
-      to: Sel;
+      op: 'damage';
+      amount: Amount;
+      to: Selector | { sel: 'who'; who: Who };
+      from?: Reference;
+      divided?: boolean;
     }
-  | { op: 'counters'; n: Num; kind: string; to: Sel }
-  | { op: 'pump'; p: Num; t: Num; neg?: [boolean, boolean]; kw: string[]; to: Sel }
-  | { op: 'token'; n: Num; tok: TokenSpec; tapped?: boolean; attacking?: boolean; who: Who }
+  | {
+      op: 'destroy' | 'exile' | 'bounce' | 'tap' | 'untap' | 'steal' | 'tuck' | 'pick' | 'exert' | 'sacrificeIt';
+      to: Selector;
+    }
+  | { op: 'counters'; amount: Amount; kind: string; to: Selector }
+  | {
+      op: 'pump';
+      power: Amount;
+      toughness: Amount;
+      negative?: [boolean, boolean];
+      keywords: string[];
+      to: Selector;
+    }
+  | { op: 'token'; amount: Amount; token: TokenSpec; tapped?: boolean; attacking?: boolean; who: Who }
   | {
       op: 'search';
-      f: Filter;
-      n: number;
-      dest: 'battlefield' | 'hand' | 'top' | 'graveyard';
+      filter: Filter;
+      amount: number;
+      destination: 'battlefield' | 'hand' | 'top' | 'graveyard';
       tapped?: boolean;
       who: Who;
     }
-  | { op: 'fromHand'; f: Filter; tapped?: boolean; attacking?: boolean }
-  | { op: 'recur'; t: TargetSpec; dest: 'hand' | 'battlefield' | 'top'; tapped?: boolean }
-  | { op: 'exileGy'; who: Who }
-  | { op: 'counter'; t: TargetSpec; unless?: number }
+  | { op: 'fromHand'; filter: Filter; tapped?: boolean; attacking?: boolean }
+  | { op: 'returnFromGraveyard'; spec: TargetSpec; destination: 'hand' | 'battlefield' | 'top'; tapped?: boolean }
+  | { op: 'exileGraveyard'; who: Who }
+  | { op: 'counter'; spec: TargetSpec; unless?: number }
   | { op: 'mana'; units: string[][] }
-  | { op: 'fight'; a: Ref; to: Sel }
+  | { op: 'fight'; fighter: Reference; to: Selector }
   | { op: 'may'; effects: Effect[]; text: string }
   | { op: 'modal'; choose: number; upTo?: boolean; modes: { text: string; effects: Effect[] }[] }
-  | { op: 'attach'; to: Sel }
-  | { op: 'crew'; n: number }
+  | { op: 'attach'; to: Selector }
+  | { op: 'crew'; amount: number }
   | { op: 'extraLand' | 'extraCombat' | 'extraTurn' | 'win' | 'noop' | 'proliferate' }
   | { op: 'manual'; text: string };
 
 export interface TokenSpec {
   name: string;
-  p?: number;
-  t?: number;
+  power?: number;
+  toughness?: number;
   colors: string[];
   types: string[];
-  subs: string[];
-  kw: string[];
+  subtypes: string[];
+  keywords: string[];
   text?: string;
 }
 
@@ -137,9 +151,9 @@ export interface Cost {
   mana: string[];
   tap?: boolean;
   untapSelf?: boolean;
-  sacSelf?: boolean;
-  sac?: Filter;
-  sacN?: number;
+  sacrificeSelf?: boolean;
+  sacrifice?: Filter;
+  sacrificeCount?: number;
   life?: number;
   discard?: number;
   loyalty?: number;
@@ -149,9 +163,9 @@ export interface Activated {
   text: string;
   cost: Cost;
   effects: Effect[];
-  sorcery?: boolean;
-  once?: boolean;
-  /** once for as long as it stays on the battlefield */ ever?: boolean;
+  sorcerySpeed?: boolean;
+  oncePerTurn?: boolean;
+  /** once for as long as it stays on the battlefield */ onceEver?: boolean;
   zone?: 'hand' | 'battlefield';
   label?: string;
 }
@@ -159,15 +173,15 @@ export interface ManaAbility {
   units: string[][];
   cost: Cost;
   pain?: number;
-  /** "Activate only if you control…" */ need?: { f: Filter; min: number };
+  /** "Activate only if you control…" */ requires?: { filter: Filter; min: number };
 }
 
 export type TriggerOn =
-  | 'etb'
+  | 'enters'
   | 'dies'
   | 'attacks'
   | 'blocks'
-  | 'dmgPlayer'
+  | 'damagesPlayer'
   | 'upkeep'
   | 'draw'
   | 'end'
@@ -175,7 +189,7 @@ export type TriggerOn =
   | 'main'
   | 'cast'
   | 'gainLife'
-  | 'drawCard'
+  | 'draws'
   | 'discards'
   | 'youAttack'
   | 'sacrificed'
@@ -184,21 +198,28 @@ export interface Trigger {
   on: TriggerOn;
   text: string;
   effects: Effect[];
-  subj?: 'self' | 'attached' | Filter;
-  selfToo?: boolean; // whose event
-  turn?: 'you' | 'opp' | 'any'; // for phase triggers / cast triggers
-  cond?: { count: Filter; min: number } | { mostLife: true };
+  subject?: 'self' | 'attached' | Filter;
+  orSelf?: boolean; // whose event
+  turn?: 'you' | 'opponent' | 'any'; // for phase triggers / cast triggers
+  condition?: { count: Filter; min: number } | { mostLife: true };
   combatOnly?: boolean;
   batch?: boolean;
   ready: boolean; // ready = effect is fully automated
 }
 export type Static =
-  | { s: 'anthem'; f: Filter | 'attached' | 'self'; p: Num; t: Num; neg?: [boolean, boolean]; kw: string[] }
-  | { s: 'reduce'; f: Filter; n: number }
-  | { s: 'selfReduce'; n: number; per: Num }
-  | { s: 'extraLand'; n: number }
-  | { s: 'noMaxHand' }
-  | { s: 'cdaPT'; n: Num; p: boolean; t: boolean };
+  | {
+      kind: 'anthem';
+      filter: Filter | 'attached' | 'self';
+      power: Amount;
+      toughness: Amount;
+      negative?: [boolean, boolean];
+      keywords: string[];
+    }
+  | { kind: 'reduce'; filter: Filter; amount: number }
+  | { kind: 'selfReduce'; amount: number; per: Amount }
+  | { kind: 'extraLand'; amount: number }
+  | { kind: 'noMaxHand' }
+  | { kind: 'setPowerToughness'; amount: Amount; power: boolean; toughness: boolean };
 
 export interface Script {
   keywords: string[];
@@ -211,12 +232,12 @@ export interface Script {
   statics: Static[];
   spell: Effect[];
   enchant?: TargetSpec;
-  addCost?: Cost;
+  additionalCost?: Cost;
   enters: {
     tapped?: boolean;
-    unless?: { count: Filter; min?: number; max?: number } | 'twoOpps';
+    unless?: { count: Filter; min?: number; max?: number } | 'twoOpponents';
     shock?: number;
-    counters?: { n: Num; kind: string };
+    counters?: { amount: Amount; kind: string };
   };
   /** Text the reader did not understand. Shown to the player as "handle by hand". */
   unread: string[];
@@ -229,19 +250,19 @@ export interface Face {
   typeLine: string;
   text: string;
   types: string[];
-  subs: string[];
-  supers: string[];
+  subtypes: string[];
+  supertypes: string[];
   colors: string[];
-  p?: number;
-  t?: number;
-  ptText?: string;
+  power?: number;
+  toughness?: number;
+  powerToughness?: string;
   loyalty?: number;
   script: Script;
 }
 export interface CardDef {
   id: string;
   name: string;
-  mv: number;
+  manaValue: number;
   identity: string[];
   layout: string;
   faces: Face[];
@@ -249,40 +270,41 @@ export interface CardDef {
   token?: boolean;
 }
 
-export type Target = { t: 'card'; id: number } | { t: 'player'; id: number } | { t: 'stack'; id: number };
+export type Target =
+  { kind: 'card'; id: number } | { kind: 'player'; id: number } | { kind: 'stack'; id: number };
 
-export interface CardInst {
+export interface Card {
   id: number;
   def: string;
   face: number;
   owner: number;
-  ctrl: number;
+  controller: number;
   zone: Zone;
   tapped: boolean;
-  sick: boolean;
-  dmg: number;
-  dt: boolean;
+  summoningSick: boolean;
+  damage: number;
+  deathtouched: boolean;
   counters: Record<string, number>;
-  tp: number;
-  tt: number;
-  tkw: string[];
+  tempPower: number;
+  tempToughness: number;
+  tempKeywords: string[];
   attached: number | null;
   commander: boolean;
   token: boolean;
   attacking: Target | null;
   blocking: number | null;
   blocked: boolean;
-  used: number[];
-  spent?: number[];
+  usedAbilities: number[];
+  spentAbilities?: number[];
   skipUntap: boolean;
   crewed: boolean;
   /** Waiting on a question: go to the command zone (903.9a)? Pay life to enter untapped? `loose` marks an Aura whose host left. */
-  cz: boolean;
-  shock: number;
-  loose: boolean;
+  askCommandZone: boolean;
+  shockLife: number;
+  lostHost: boolean;
 }
 
-export type Pool = Record<Color | 'C', number>;
+export type ManaPool = Record<Color | 'C', number>;
 export type Seat = 'human' | 'ai' | 'dummy' | 'horde';
 export interface Player {
   id: number;
@@ -290,22 +312,22 @@ export interface Player {
   seat: Seat;
   life: number;
   lost: boolean;
-  why?: string;
+  lostBecause?: string;
   library: number[];
   hand: number[];
   battlefield: number[];
   graveyard: number[];
   exile: number[];
   command: number[];
-  pool: Pool;
-  lands: number;
+  manaPool: ManaPool;
+  landsPlayed: number;
   extraLands: number;
-  cast: Record<number, number>;
-  cmdDmg: Record<number, number>;
+  timesCast: Record<number, number>;
+  commanderDamage: Record<number, number>;
   identity: string[];
   mulligans: number;
-  drewEmpty: boolean;
-  dealt: number;
+  drewFromEmpty: boolean;
+  damageDealt: number;
   /** Counts shuffles, so the table knows when to animate one. */
   shuffles: number;
   /** Poison, energy, experience and anything else a player collects. */
@@ -317,7 +339,7 @@ export interface StackItem {
   kind: 'spell' | 'ability';
   card: number;
   face: number;
-  ctrl: number;
+  controller: number;
   text: string;
   effects: Effect[];
   targets: (Target[] | null)[];
@@ -325,20 +347,20 @@ export interface StackItem {
   announced: boolean;
   asked: number[];
   resolving: boolean;
-  i: number;
-  ans: Answer | null;
-  prev: number;
-  last: Target[];
-  first: Target[];
-  lki: Lki | null;
-  trig?: { card?: number; player?: number; lki?: Lki; def?: Target };
+  step: number;
+  answer: Answer | null;
+  previousAmount: number;
+  lastTargets: Target[];
+  firstTargets: Target[];
+  lastKnown: LastKnown | null;
+  cause?: { card?: number; player?: number; lastKnown?: LastKnown; def?: Target };
 }
-export interface Lki {
-  ctrl: number;
+export interface LastKnown {
+  controller: number;
   owner: number;
   power: number;
   toughness: number;
-  mv: number;
+  manaValue: number;
 }
 
 export interface Answer {
@@ -347,12 +369,12 @@ export interface Answer {
   mode?: number;
   n?: number;
 }
-export type PendingKind =
+export type PromptKind =
   'mulligan' | 'bottom' | 'target' | 'cards' | 'yesno' | 'mode' | 'scry' | 'manual' | 'respond';
-export interface Pending {
+export interface Prompt {
   id: number;
   player: number;
-  kind: PendingKind;
+  kind: PromptKind;
   title: string;
   text?: string;
   source?: number;
@@ -386,9 +408,9 @@ export type Skill = 'easy' | 'normal' | 'hard';
 export type Mode = 'goldfish' | 'horde' | 'duel' | 'pod';
 
 export interface LogLine {
-  n: number;
+  number: number;
   turn: number;
-  p: number;
+  player: number;
   text: string;
   card?: number;
   teach?: string;
@@ -396,7 +418,7 @@ export interface LogLine {
 export interface Game {
   mode: Mode;
   players: Player[];
-  cards: Record<number, CardInst>;
+  cards: Record<number, Card>;
   nextId: number;
   rng: number;
   active: number;
@@ -405,8 +427,8 @@ export interface Game {
   stage: number;
   stack: StackItem[];
   triggers: StackItem[];
-  pending: Pending | null;
-  pid: number;
+  pending: Prompt | null;
+  promptCount: number;
   blocksLeft: number[];
   attacked: boolean;
   extraCombats: number;
@@ -416,10 +438,10 @@ export interface Game {
   first: number;
   skill: Skill;
   log: LogLine[];
-  logN: number;
+  logCount: number;
   winner: number | null;
   over: boolean;
-  v: number;
+  version: number;
   quiet: boolean;
   asked: number[];
 }

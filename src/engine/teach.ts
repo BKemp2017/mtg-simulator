@@ -1,8 +1,8 @@
 // Everything the coach says about rules, in one place.
 import type { Game } from './types.ts';
 import { faceOf, isType, nameOf } from './state.ts';
-import { landsLeft, tally, waiting } from './game.ts';
-import { describe, pickAnswer, planAttack, planBlocks, rank } from './ai.ts';
+import { landsLeft, listNames, waiting } from './game.ts';
+import { describe, pickAnswer, planAttack, planBlocks, rankActions } from './ai.ts';
 import { manaAvailable } from './mana.ts';
 
 export const KEYWORD_HELP: Record<string, string> = {
@@ -71,10 +71,10 @@ export const PHASES: { id: string; label: string; phases: string[]; help: string
   },
 ];
 
-export function rightNow(g: Game, me: number): { title: string; text: string } {
-  const w = waiting(g);
-  if (g.over) return { title: 'Game over', text: '' };
-  const who = g.players[g.active];
+export function rightNow(game: Game, me: number): { title: string; text: string } {
+  const w = waiting(game);
+  if (game.over) return { title: 'Game over', text: '' };
+  const who = game.players[game.active];
   if (!w || w.player !== me)
     return {
       title: `${who.name}'s turn`,
@@ -82,9 +82,9 @@ export function rightNow(g: Game, me: number): { title: string; text: string } {
     };
   if (w.kind === 'prompt')
     return {
-      title: g.pending!.title,
+      title: game.pending!.title,
       text:
-        g.pending!.kind === 'mulligan'
+        game.pending!.kind === 'mulligan'
           ? 'A good opening hand has 3 or 4 lands and something to cast early. Fewer than 2 lands or more than 5 is usually a mulligan.'
           : '',
     };
@@ -98,12 +98,14 @@ export function rightNow(g: Game, me: number): { title: string; text: string } {
       title: "You're being attacked",
       text: 'Click one of your untapped creatures, then the attacker it should block. Anything you leave unblocked hits you.',
     };
-  const land = landsLeft(g, me) > 0 && g.players[me].hand.some((id) => isType(g.cards[id], 'Land'));
-  const m = manaAvailable(g, me);
-  const tax = g.players[me].command.map((id) => 2 * (g.players[me].cast[id] ?? 0)).find((x) => x > 0);
+  const land = landsLeft(game, me) > 0 && game.players[me].hand.some((id) => isType(game.cards[id], 'Land'));
+  const m = manaAvailable(game, me);
+  const tax = game.players[me].command
+    .map((id) => 2 * (game.players[me].timesCast[id] ?? 0))
+    .find((x) => x > 0);
   return {
-    title: g.phase === 'main1' ? 'Your first main phase' : 'Your second main phase',
-    text: `${land ? 'You can still play a land. ' : ''}You have ${m} mana to spend. ${g.phase === 'main1' ? 'When you are done, go to combat.' : 'Mana does not carry over, so use what you can, then end your turn.'}${tax ? ` Your commander costs {${tax}} extra from being cast before.` : ''}`,
+    title: game.phase === 'main1' ? 'Your first main phase' : 'Your second main phase',
+    text: `${land ? 'You can still play a land. ' : ''}You have ${m} mana to spend. ${game.phase === 'main1' ? 'When you are done, go to combat.' : 'Mana does not carry over, so use what you can, then end your turn.'}${tax ? ` Your commander costs {${tax}} extra from being cast before.` : ''}`,
   };
 }
 
@@ -115,11 +117,11 @@ export interface Hint {
   canSim: boolean;
 }
 /** The nudge points at the idea; the answer names the play. */
-export function hintFor(g: Game, me: number): Hint | null {
-  const w = waiting(g);
+export function hintFor(game: Game, me: number): Hint | null {
+  const w = waiting(game);
   if (!w || w.player !== me) return null;
   if (w.kind === 'attack') {
-    const p = planAttack(g, me);
+    const p = planAttack(game, me);
     if (!p.length)
       return {
         nudge: 'Look at what could block you, and what could hit you back next turn.',
@@ -128,9 +130,11 @@ export function hintFor(g: Game, me: number): Hint | null {
         ids: [],
         canSim: true,
       };
-    const names = tally(p.map((x) => nameOf(g, x.id)));
+    const names = listNames(p.map((x) => nameOf(game, x.id)));
     const to = [
-      ...new Set(p.map((x) => (x.def.t === 'player' ? g.players[x.def.id].name : nameOf(g, x.def.id)))),
+      ...new Set(
+        p.map((x) => (x.def.kind === 'player' ? game.players[x.def.id].name : nameOf(game, x.def.id))),
+      ),
     ].join(' and ');
     return {
       nudge: `Which of your creatures can attack without a bad block? Check ${to}'s untapped creatures.`,
@@ -141,7 +145,7 @@ export function hintFor(g: Game, me: number): Hint | null {
     };
   }
   if (w.kind === 'block') {
-    const p = planBlocks(g, me);
+    const p = planBlocks(game, me);
     if (!p.length)
       return {
         nudge: 'Can you afford to just take this damage?',
@@ -152,27 +156,27 @@ export function hintFor(g: Game, me: number): Hint | null {
       };
     return {
       nudge: 'Look for a block where your creature survives, or takes something better down with it.',
-      answer: p.map((x) => `Block ${nameOf(g, x.attacker)} with ${nameOf(g, x.blocker)}.`).join(' '),
+      answer: p.map((x) => `Block ${nameOf(game, x.attacker)} with ${nameOf(game, x.blocker)}.`).join(' '),
       why: p[0].why,
       ids: p.map((x) => x.blocker),
       canSim: true,
     };
   }
   if (w.kind === 'prompt') {
-    const q = g.pending!;
-    const a = pickAnswer(g, q);
+    const prompt = game.pending!;
+    const a = pickAnswer(game, prompt);
     const ts =
-      a.targets?.map((t) =>
-        t.t === 'player'
-          ? t.id === me
+      a.targets?.map((target) =>
+        target.kind === 'player'
+          ? target.id === me
             ? 'yourself'
-            : g.players[t.id].name
-          : t.t === 'card'
-            ? nameOf(g, t.id)
+            : game.players[target.id].name
+          : target.kind === 'card'
+            ? nameOf(game, target.id)
             : 'that spell',
       ) ?? [];
-    const ids = a.targets?.filter((t) => t.t === 'card').map((t) => t.id) ?? [];
-    switch (q.kind) {
+    const ids = a.targets?.filter((target) => target.kind === 'card').map((target) => target.id) ?? [];
+    switch (prompt.kind) {
       case 'mulligan':
         return {
           nudge: 'Count your lands, then ask: what do I cast on turns 2 and 3?',
@@ -184,7 +188,7 @@ export function hintFor(g: Game, me: number): Hint | null {
           canSim: false,
         };
       case 'yesno':
-        if (q.op === 'cz')
+        if (prompt.op === 'commandZone')
           return {
             nudge: 'Do you want to cast your commander again?',
             answer: 'Say yes.',
@@ -192,7 +196,7 @@ export function hintFor(g: Game, me: number): Hint | null {
             ids: [],
             canSim: false,
           };
-        if (q.op === 'shock')
+        if (prompt.op === 'shock')
           return {
             nudge: 'Do you need this mana right now?',
             answer: a.yes ? 'Pay the life.' : 'Let it enter tapped.',
@@ -212,7 +216,7 @@ export function hintFor(g: Game, me: number): Hint | null {
       case 'mode':
         return {
           nudge: 'Which option changes the board the most right now?',
-          answer: `Choose “${q.modes?.[a.mode ?? 0]}”`,
+          answer: `Choose “${prompt.modes?.[a.mode ?? 0]}”`,
           why: 'It has the biggest effect on the board as it stands.',
           ids: [],
           canSim: false,
@@ -245,18 +249,18 @@ export function hintFor(g: Game, me: number): Hint | null {
       default:
         return {
           nudge:
-            q.intent === 'lose'
+            prompt.intent === 'lose'
               ? 'Which card would you miss least?'
-              : q.intent === 'keep'
+              : prompt.intent === 'keep'
                 ? 'What is your plan missing right now?'
-                : q.intent === 'harm'
+                : prompt.intent === 'harm'
                   ? 'What is the scariest thing you can hit?'
                   : 'Which of yours gets the most out of this?',
           answer: ts.length ? `Choose ${ts.join(', ')}.` : 'Choose nothing.',
           why:
-            q.intent === 'harm'
+            prompt.intent === 'harm'
               ? 'It is the most valuable thing you can take out with this.'
-              : q.intent === 'lose'
+              : prompt.intent === 'lose'
                 ? 'It does the least for you in this position.'
                 : 'It gives you the most value here.',
           ids,
@@ -264,35 +268,38 @@ export function hintFor(g: Game, me: number): Hint | null {
         };
     }
   }
-  const r = rank(g, me);
-  const top = r[0].action.a === 'pass' || r[0].score < 1.5 ? r.find((x) => x.action.a === 'pass')! : r[0];
+  const r = rankActions(game, me);
+  const top =
+    r[0].action.type === 'pass' || r[0].score < 1.5
+      ? r.find((choice) => choice.action.type === 'pass')!
+      : r[0];
   const a = top.action;
-  if (a.a === 'pass')
+  if (a.type === 'pass')
     return {
       nudge:
-        g.phase === 'main1'
+        game.phase === 'main1'
           ? 'You may be done here. Is there a good attack?'
           : 'Check your hand once more. Is there anything left to spend mana on?',
-      answer: `${describe(g, a)}.`,
+      answer: `${describe(game, a)}.`,
       why: top.why,
       ids: [],
       canSim: r.length > 1,
     };
   const id = (a as { id: number }).id;
-  const F = faceOf(g.cards[id]);
+  const face = faceOf(game.cards[id]);
   const nudge =
-    a.a === 'land'
+    a.type === 'land'
       ? "You haven't played your land yet. Which one gives you the colors you need next?"
-      : a.a === 'use'
+      : a.type === 'use'
         ? 'Something already on your board can do more for you.'
-        : g.cards[id].commander
+        : game.cards[id].commander
           ? 'Your most important card is not in your hand.'
-          : F.script.mana.length
+          : face.script.mana.length
             ? 'Think about next turn: can you set yourself up with more mana?'
-            : F.types.includes('Creature')
+            : face.types.includes('Creature')
               ? 'You have the mana for a creature. Which one changes the board the most?'
-              : F.types.includes('Instant') || F.types.includes('Sorcery')
+              : face.types.includes('Instant') || face.types.includes('Sorcery')
                 ? 'One of your spells has a good moment right now.'
                 : 'You could add something that pays you back every turn.';
-  return { nudge, answer: `${describe(g, a)}.`, why: top.why, ids: [id], canSim: true };
+  return { nudge, answer: `${describe(game, a)}.`, why: top.why, ids: [id], canSim: true };
 }

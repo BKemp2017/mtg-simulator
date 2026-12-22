@@ -93,16 +93,16 @@ export function Home({
   const [coach, setCoach] = useState<Coaching>(getCoaching);
   const [art, setArt] = useState<{ name: string; list: RawCard[] | null; err?: string } | null>(null);
   const run = useRef(0);
-  const cur = decks.find((d) => d.id === sel) ?? decks[0];
-  const load = async (s: SavedDeck) => {
+  const cur = decks.find((saved) => saved.id === sel) ?? decks[0];
+  const load = async (saved: SavedDeck) => {
     const n = ++run.current;
     setBusy(true);
     setErr('');
     try {
-      const d = await loadDeck(s);
+      const d = await loadDeck(saved);
       if (n === run.current) {
         setDeck(d);
-        if (!s.builtin && !s.precon) setHero(d);
+        if (!saved.builtin && !saved.precon) setHero(d);
       }
     } catch {
       if (n === run.current) {
@@ -121,32 +121,34 @@ export function Home({
       });
   }, []);
   const foeAt = (i: number) => foeDeck(decks, foes, i);
-  const takePrecon = (s: SavedDeck) => {
-    const l = decks.some((d) => d.id === s.id) ? decks : [s, ...decks];
+  const takePrecon = (saved: SavedDeck) => {
+    const l = decks.some((deck) => deck.id === saved.id) ? decks : [saved, ...decks];
     setDecks(l);
     storeDecks(l);
-    void pushDeck(s);
-    if (browse === 'mine') setSel(s.id);
-    else if (browse !== null) setFoes(foes.map((f, k) => (k === browse ? s.id : f)));
+    void pushDeck(saved);
+    if (browse === 'mine') setSel(saved.id);
+    else if (browse !== null) setFoes(foes.map((f, k) => (k === browse ? saved.id : f)));
     setBrowse(null);
   };
   useEffect(() => {
     void load(cur); /* reload when the pick changes */
   }, [sel]);
-  const update = (s: SavedDeck) => {
-    const l = decks.some((d) => d.id === s.id) ? decks.map((d) => (d.id === s.id ? s : d)) : [s, ...decks];
+  const update = (saved: SavedDeck) => {
+    const l = decks.some((deck) => deck.id === saved.id)
+      ? decks.map((deck) => (deck.id === saved.id ? saved : deck))
+      : [saved, ...decks];
     setDecks(l);
     storeDecks(l);
-    void pushDeck(s);
-    void load(s);
+    void pushDeck(saved);
+    void load(saved);
   };
   /** Editing a starter deck saves your own copy of it. */
-  const own = (s: SavedDeck): SavedDeck =>
-    s.builtin || s.precon
-      ? { ...s, id: newId(), builtin: undefined, precon: undefined, name: `${s.name} (mine)` }
-      : s;
-  const change = (p: Partial<SavedDeck>) => {
-    const s = { ...own(cur), ...p };
+  const own = (saved: SavedDeck): SavedDeck =>
+    saved.builtin || saved.precon
+      ? { ...saved, id: newId(), builtin: undefined, precon: undefined, name: `${saved.name} (mine)` }
+      : saved;
+  const change = (saved: Partial<SavedDeck>) => {
+    const s = { ...own(cur), ...saved };
     update(s);
     setSel(s.id);
   };
@@ -201,28 +203,28 @@ export function Home({
         </button>
         <h2>Your decks</h2>
         {decks
-          .filter((d) => !d.builtin && !d.precon)
-          .map((d) => (
-            <DeckRow key={d.id} d={d} on={d.id === sel} pick={() => setSel(d.id)} />
+          .filter((saved) => !saved.builtin && !saved.precon)
+          .map((saved) => (
+            <DeckRow key={saved.id} d={saved} on={saved.id === sel} pick={() => setSel(saved.id)} />
           ))}
-        {!decks.some((d) => !d.builtin && !d.precon) && (
+        {!decks.some((saved) => !saved.builtin && !saved.precon) && (
           <p className="dim">Paste a list to add your first one.</p>
         )}
-        {decks.some((d) => d.precon) && (
+        {decks.some((saved) => saved.precon) && (
           <>
             <h2>Precons</h2>
             {decks
-              .filter((d) => d.precon)
-              .map((d) => (
-                <DeckRow key={d.id} d={d} on={d.id === sel} pick={() => setSel(d.id)} />
+              .filter((saved) => saved.precon)
+              .map((saved) => (
+                <DeckRow key={saved.id} d={saved} on={saved.id === sel} pick={() => setSel(saved.id)} />
               ))}
           </>
         )}
         <h2>Starter decks</h2>
         {decks
-          .filter((d) => d.builtin)
-          .map((d) => (
-            <DeckRow key={d.id} d={d} on={d.id === sel} pick={() => setSel(d.id)} />
+          .filter((saved) => saved.builtin)
+          .map((saved) => (
+            <DeckRow key={saved.id} d={saved} on={saved.id === sel} pick={() => setSel(saved.id)} />
           ))}
       </aside>
 
@@ -249,7 +251,7 @@ export function Home({
                 className="btn quiet"
                 onClick={() => {
                   if (!confirm(`Delete “${cur.name}”?`)) return;
-                  const l = decks.filter((d) => d.id !== cur.id);
+                  const l = decks.filter((saved) => saved.id !== cur.id);
                   setDecks(l);
                   storeDecks(l);
                   void dropDeck(cur.id);
@@ -365,7 +367,7 @@ export function Home({
                 )
                 .sort(
                   (a, b) =>
-                    getDef(a.def).mv - getDef(b.def).mv ||
+                    getDef(a.def).manaValue - getDef(b.def).manaValue ||
                     getDef(a.def).name.localeCompare(getDef(b.def).name),
                 );
               return rows.length ? (
@@ -466,9 +468,9 @@ export function Home({
                   value={foeAt(i).id}
                   onChange={(e) => setFoes(foes.map((f, k) => (k === i ? e.target.value : f)))}
                 >
-                  {decks.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
+                  {decks.map((saved) => (
+                    <option key={saved.id} value={saved.id}>
+                      {saved.name}
                     </option>
                   ))}
                 </select>
@@ -499,9 +501,9 @@ export function Home({
         <Editor
           d={editing}
           close={() => setEditing(null)}
-          save={(s) => {
-            update(s);
-            setSel(s.id);
+          save={(saved) => {
+            update(saved);
+            setSel(saved.id);
             setEditing(null);
           }}
         />
@@ -526,20 +528,20 @@ export function Home({
               <p className="dim">{art.err ?? 'No other versions found.'}</p>
             ) : (
               <div className="grid arts">
-                {art.list.map((c) => {
-                  define(c);
+                {art.list.map((raw) => {
+                  define(raw);
                   return (
                     <button
-                      key={c.id}
+                      key={raw.id}
                       className="cardbtn"
                       onClick={() => {
-                        change({ art: { ...cur.art, [art.name]: c } });
+                        change({ art: { ...cur.art, [art.name]: raw } });
                         setArt(null);
                       }}
                     >
-                      <CardImage def={c.id} />
+                      <CardImage def={raw.id} />
                       <small>
-                        {c.set?.toUpperCase()} · {c.artist}
+                        {raw.set?.toUpperCase()} · {raw.artist}
                       </small>
                     </button>
                   );
@@ -554,18 +556,18 @@ export function Home({
 }
 const newId = () =>
   crypto.randomUUID?.() ?? `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-const DeckRow = ({ d, on, pick }: { d: SavedDeck; on: boolean; pick: () => void }) => (
+const DeckRow = ({ d: saved, on, pick }: { d: SavedDeck; on: boolean; pick: () => void }) => (
   <button className={`deckrow ${on ? 'on' : ''}`} aria-pressed={on} onClick={pick}>
-    {d.name}
+    {saved.name}
   </button>
 );
 function Curve({ deck }: { deck: Deck }) {
   const c = [0, 0, 0, 0, 0, 0, 0, 0];
   let lands = 0;
   for (const r of deck.rows) {
-    const d = getDef(r.def);
-    if (d.faces[0].types.includes('Land')) lands += r.n;
-    else c[Math.min(7, Math.floor(d.mv))] += r.n;
+    const definition = getDef(r.def);
+    if (definition.faces[0].types.includes('Land')) lands += r.n;
+    else c[Math.min(7, Math.floor(definition.manaValue))] += r.n;
   }
   const m = Math.max(1, ...c);
   return (
@@ -588,9 +590,17 @@ function Curve({ deck }: { deck: Deck }) {
     </div>
   );
 }
-function Editor({ d, save, close }: { d: SavedDeck; save: (s: SavedDeck) => void; close: () => void }) {
-  const [name, setName] = useState(d.name);
-  const [text, setText] = useState(d.text);
+function Editor({
+  d: saved,
+  save,
+  close,
+}: {
+  d: SavedDeck;
+  save: (s: SavedDeck) => void;
+  close: () => void;
+}) {
+  const [name, setName] = useState(saved.name);
+  const [text, setText] = useState(saved.text);
   const file = useRef<HTMLInputElement>(null);
   return (
     <div className="modal">
@@ -602,7 +612,7 @@ function Editor({ d, save, close }: { d: SavedDeck; save: (s: SavedDeck) => void
           e.preventDefault();
           if (text.trim())
             save({
-              ...d,
+              ...saved,
               name:
                 name.trim() ||
                 text
@@ -613,11 +623,11 @@ function Editor({ d, save, close }: { d: SavedDeck; save: (s: SavedDeck) => void
                   .replace(/\s*[([].*$/, '') ||
                 'My deck',
               text,
-              commanders: text === d.text ? d.commanders : undefined,
+              commanders: text === saved.text ? saved.commanders : undefined,
             });
         }}
       >
-        <h2>{d.text ? 'Edit list' : 'Add a deck'}</h2>
+        <h2>{saved.text ? 'Edit list' : 'Add a deck'}</h2>
         <label className="field">
           Name
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Doom Prevails" />
@@ -685,30 +695,34 @@ function PreconPicker({
       .catch(() => setErr("Couldn't get the precon lists. Check your internet connection and try again."));
   };
   useEffect(get, []);
-  const choose = async (p: Precon) => {
-    setBusy(p.file);
+  const choose = async (precon: Precon) => {
+    setBusy(precon.file);
     setErr('');
     try {
-      take(await fetchPrecon(p.file));
+      take(await fetchPrecon(precon.file));
     } catch {
       setBusy('');
-      setErr(`Couldn't get ${p.name}. Try again.`);
+      setErr(`Couldn't get ${precon.name}. Try again.`);
     }
   };
   const good = list
     ? GOOD.flatMap(([n, c, about]) => {
-        const p = list.find((x) => x.name.toLowerCase() === n.toLowerCase() && x.code.toUpperCase() === c);
-        return p ? [{ p, about }] : [];
+        const precon = list.find(
+          (x) => x.name.toLowerCase() === n.toLowerCase() && x.code.toUpperCase() === c,
+        );
+        return precon ? [{ p: precon, about }] : [];
       })
     : [];
   const words = find.toLowerCase().split(/\s+/).filter(Boolean);
-  const hits = (list ?? []).filter((p) =>
-    words.every((w) => `${p.name} ${p.code} ${p.date}`.toLowerCase().includes(w)),
+  const hits = (list ?? []).filter((precon) =>
+    words.every((w) => `${precon.name} ${precon.code} ${precon.date}`.toLowerCase().includes(w)),
   );
-  const Item = ({ p, about }: { p: Precon; about?: string }) => (
-    <button className="precon" disabled={!!busy} onClick={() => void choose(p)}>
-      <b>{p.name}</b>
-      <span>{busy === p.file ? 'Getting the deck…' : (about ?? `${p.date.slice(0, 4)}, ${p.code}`)}</span>
+  const Item = ({ p: precon, about }: { p: Precon; about?: string }) => (
+    <button className="precon" disabled={!!busy} onClick={() => void choose(precon)}>
+      <b>{precon.name}</b>
+      <span>
+        {busy === precon.file ? 'Getting the deck…' : (about ?? `${precon.date.slice(0, 4)}, ${precon.code}`)}
+      </span>
     </button>
   );
   return (
@@ -766,8 +780,8 @@ function PreconPicker({
                 </>
               )}
               <div className="pgrid">
-                {hits.map((p) => (
-                  <Item key={p.file} p={p} />
+                {hits.map((precon) => (
+                  <Item key={precon.file} p={precon} />
                 ))}
               </div>
               {!hits.length && <p className="dim">No precon matches that.</p>}

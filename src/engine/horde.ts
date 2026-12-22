@@ -3,12 +3,12 @@ import { define, defineToken } from './cards.ts';
 
 export const ZOMBIE: TokenSpec = {
   name: 'Zombie',
-  p: 2,
-  t: 2,
+  power: 2,
+  toughness: 2,
   colors: ['B'],
   types: ['Creature'],
-  subs: ['Zombie'],
-  kw: [],
+  subtypes: ['Zombie'],
+  keywords: [],
 };
 /** Real cards the horde mixes in with its tokens. */
 export const HORDE_CARDS: [string, number][] = [
@@ -42,8 +42,8 @@ export function hordeDeck(cards: RawCard[], diff: Difficulty): string[] {
   const tok = defineToken(ZOMBIE).id;
   const pool: string[] = [];
   for (const [n, k] of HORDE_CARDS) {
-    const c = cards.find((x) => x.name === n);
-    if (c) for (let i = 0; i < k; i++) pool.push(define(c).id);
+    const raw = cards.find((rawCard) => rawCard.name === n);
+    if (raw) for (let i = 0; i < k; i++) pool.push(define(raw).id);
   }
   for (let i = pool.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));

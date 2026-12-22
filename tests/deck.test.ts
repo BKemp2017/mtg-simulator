@@ -6,7 +6,7 @@ it('reads TCGplayer, Moxfield and Arena lines', () => {
   const { entries } = parseList(
     'Commander\n1 Kaalia of the Vast (MH3) 290 *F*\n\nDeck\n1 Sol Ring [CMM]\n2x Mountain\nLightning Bolt\n1 Esika, God of the Tree // The Prismatic Bridge (KHM) 168\n1 Command Tower (Extended Art)\nSideboard\n1 Pyroblast',
   );
-  expect(entries.map((e) => [e.n, e.name, e.set, e.commander])).toEqual([
+  expect(entries.map((entry) => [entry.n, entry.name, entry.set, entry.commander])).toEqual([
     [1, 'Kaalia of the Vast', 'mh3', true],
     [1, 'Sol Ring', 'cmm', undefined],
     [2, 'Mountain', undefined, undefined],

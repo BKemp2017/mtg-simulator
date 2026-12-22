@@ -31,33 +31,34 @@ export async function fetchPrintings(name: string): Promise<RawCard[]> {
   return (await r.json()).cards;
 }
 
-export async function loadDeck(s: SavedDeck): Promise<Deck & { offline: boolean }> {
-  const { entries, bad } = parseList(s.text);
+export async function loadDeck(saved: SavedDeck): Promise<Deck & { offline: boolean }> {
+  const { entries, bad } = parseList(saved.text);
   const { cards, offline } = await fetchCards(entries);
   const missing = [...bad];
-  const xs = entries.flatMap((e, i) => {
-    const c = cards[i];
-    if (!c) {
-      missing.push(e.name);
+  const xs = entries.flatMap((entry, i) => {
+    const raw = cards[i];
+    if (!raw) {
+      missing.push(entry.name);
       return [];
     }
-    const art = s.art?.[c.name];
+    const art = saved.art?.[raw.name];
     const card = art
       ? {
-          ...c,
+          ...raw,
           id: art.id,
           set: art.set,
           collector_number: art.collector_number,
           artist: art.artist,
           hasBackImage: art.hasBackImage,
         }
-      : c;
+      : raw;
     /* chosen art, but always today's rules text */ define(card);
-    return [{ e, card }];
+    return [{ e: entry, card }];
   });
   let cmd =
-    s.commanders?.map((n) => xs.find((x) => x.card.name === n)?.card.id).filter((x): x is string => !!x) ??
-    [];
+    saved.commanders
+      ?.map((n) => xs.find((x) => x.card.name === n)?.card.id)
+      .filter((x): x is string => !!x) ?? [];
   if (!cmd.length) cmd = guessCommander(xs, define);
   const rows = new Map<string, number>();
   for (const x of xs) {
@@ -65,11 +66,11 @@ export async function loadDeck(s: SavedDeck): Promise<Deck & { offline: boolean 
     if (n > 0) rows.set(x.card.id, (rows.get(x.card.id) ?? 0) + n);
   }
   return {
-    id: s.id,
-    name: s.name,
+    id: saved.id,
+    name: saved.name,
     commanders: cmd,
     rows: [...rows].map(([def, n]) => ({ def, n })),
-    text: s.text,
+    text: saved.text,
     missing,
     offline,
   };
@@ -77,11 +78,11 @@ export async function loadDeck(s: SavedDeck): Promise<Deck & { offline: boolean 
 
 const KEY = 'commander-trainer.decks.v1';
 const SYNCED = 'commander-trainer.decks-synced';
-const send = async (method: string, id: string, d?: SavedDeck) => {
+const send = async (method: string, id: string, saved?: SavedDeck) => {
   const r = await fetch(`/api/decks/${id}`, {
     method,
     headers: { 'Content-Type': 'application/json' },
-    body: d && JSON.stringify(d),
+    body: saved && JSON.stringify(saved),
   });
   if (!r.ok) throw new Error('save failed');
 };
@@ -100,7 +101,8 @@ export async function syncDecks(): Promise<SavedDeck[]> {
     /* private window */
   }
   if (!synced) {
-    for (const d of savedDecks()) if (!list.some((x) => x.id === d.id)) await send('PUT', d.id, d);
+    for (const saved of savedDecks())
+      if (!list.some((deck) => deck.id === saved.id)) await send('PUT', saved.id, saved);
     list = await get();
     mark(true);
   }
@@ -115,7 +117,7 @@ const mark = (ok: boolean) => {
     /* private window */
   }
 };
-export const pushDeck = (d: SavedDeck) => send('PUT', d.id, d).catch(() => mark(false));
+export const pushDeck = (saved: SavedDeck) => send('PUT', saved.id, saved).catch(() => mark(false));
 export const dropDeck = (id: string) => send('DELETE', id).catch(() => {});
 
 export interface Precon {
@@ -166,19 +168,19 @@ export function savedDecks(): SavedDeck[] {
 }
 export function storeDecks(d: SavedDeck[]) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(d.filter((x) => !x.builtin)));
+    localStorage.setItem(KEY, JSON.stringify(d.filter((saved) => !saved.builtin)));
   } catch {
     /* private window: decks last until the tab closes */
   }
 }
 
 // ---- images ----
-export function imageUrl(d: CardDef, face = 0, size: 'normal' | 'large' = 'normal'): string | null {
-  if (d.token && d.id.startsWith('tok:')) {
-    const t = tokens.get(d.id);
+export function imageUrl(definition: CardDef, face = 0, size: 'normal' | 'large' = 'normal'): string | null {
+  if (definition.token && definition.id.startsWith('tok:')) {
+    const t = tokens.get(definition.id);
     return t ? `/img/${size}/${t}-front.jpg` : null;
   }
-  return `/img/${size}/${d.id}-${face && d.raw.hasBackImage ? 'back' : 'front'}.jpg`;
+  return `/img/${size}/${definition.id}-${face && definition.raw.hasBackImage ? 'back' : 'front'}.jpg`;
 }
 const tokens = new Map<string, string>();
 const asked = new Set<string>();
@@ -193,15 +195,15 @@ export const tokenCount = () => tokens.size;
 export function wantToken(id: string) {
   if (asked.has(id)) return;
   asked.add(id);
-  const d = getDef(id);
-  const f = d.faces[0];
-  const plain = f.types.includes('Creature');
+  const definition = getDef(id);
+  const face = definition.faces[0];
+  const plain = face.types.includes('Creature');
   const q = new URLSearchParams({
-    name: d.name,
-    p: f.p === undefined ? '' : String(f.p),
-    t: f.t === undefined ? '' : String(f.t),
-    colors: f.colors.join(''),
-    kw: plain ? f.script.keywords.join(',') : '',
+    name: definition.name,
+    p: face.power === undefined ? '' : String(face.power),
+    t: face.toughness === undefined ? '' : String(face.toughness),
+    colors: face.colors.join(''),
+    kw: plain ? face.script.keywords.join(',') : '',
   });
   fetch(`/api/token?${q}`)
     .then((r) => r.json())

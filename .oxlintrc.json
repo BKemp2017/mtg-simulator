@@ -1,11 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": [
-    "typescript",
-    "react",
-    "unicorn",
-    "oxc"
-  ],
+  "plugins": ["typescript", "react", "unicorn", "oxc"],
   "categories": {
     "correctness": "error"
   },
@@ -21,9 +16,5 @@
     "react/refs": "off",
     "react-hooks/exhaustive-deps": "off"
   },
-  "ignorePatterns": [
-    "dist",
-    "coverage",
-    "node_modules"
-  ]
+  "ignorePatterns": ["dist", "coverage", "node_modules"]
 }
