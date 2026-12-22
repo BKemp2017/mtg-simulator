@@ -48,11 +48,13 @@ async function startGame(page: Page, mode: RegExp = /^Goldfish/) {
   await page.waitForSelector('.seat.mine');
 }
 
-/** Plays a land, then answers whatever comes up, until it's a fresh main phase again. */
-async function takeTurn(page: Page) {
-  const land = page.locator('.hand .hc.can[aria-label*="Mountain"], .hand .hc.can[aria-label*="Plains"]');
-  if (await land.count()) await land.first().click();
+/** Ends the turn, and discards down to seven cards if the game asks for it. */
+async function endTurn(page: Page) {
   await button(page, 'End turn').first().click();
+  const discard = page.getByRole('dialog', { name: /^Discard down/ });
+  if (!(await discard.count())) return;
+  await discard.locator('.cardbtn').first().click();
+  await button(page, 'Confirm 1').click();
 }
 
 describe('on a computer', () => {
@@ -119,7 +121,7 @@ describe('on a computer', () => {
         .getByRole('dialog')
         .getByRole('button', { name: /Dragon$/ })
         .click();
-      await takeTurn(page);
+      await endTurn(page);
       await button(page, 'Go to combat').click();
       await page.locator('.mine .pc[aria-label^="Dragon"]').click();
       await button(page, 'Attack with 1').click();
@@ -152,7 +154,7 @@ describe('on a computer', () => {
       await startGame(page, /^Four-player/);
       expect(await page.locator('.foes .seat').count()).toBe(3);
       await page.locator('.side footer select').nth(1).selectOption('fast');
-      await takeTurn(page);
+      await endTurn(page);
       await page.waitForFunction(() =>
         /Turn [2-9]/.test(document.querySelector('.side header')!.textContent!),
       );
