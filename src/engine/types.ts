@@ -75,7 +75,8 @@ export type Amount =
 /** Who or what a later clause points back at. */
 export type Reference = 'self' | 'target' | 'cause' | 'first' | 'attached';
 
-export type Who = 'you' | 'target' | 'targetOpponent' | 'eachOpponent' | 'each' | 'that' | 'controller' | { p: number };
+export type Who =
+  'you' | 'target' | 'targetOpponent' | 'eachOpponent' | 'each' | 'that' | 'controller' | { player: number };
 
 export interface TargetSpec {
   filter?: Filter; // permanents
@@ -102,7 +103,17 @@ export type Effect =
       divided?: boolean;
     }
   | {
-      op: 'destroy' | 'exile' | 'bounce' | 'tap' | 'untap' | 'steal' | 'tuck' | 'pick' | 'exert' | 'sacrificeIt';
+      op:
+        | 'destroy'
+        | 'exile'
+        | 'bounce'
+        | 'tap'
+        | 'untap'
+        | 'steal'
+        | 'tuck'
+        | 'pick'
+        | 'exert'
+        | 'sacrificeIt';
       to: Selector;
     }
   | { op: 'counters'; amount: Amount; kind: string; to: Selector }
@@ -124,7 +135,12 @@ export type Effect =
       who: Who;
     }
   | { op: 'fromHand'; filter: Filter; tapped?: boolean; attacking?: boolean }
-  | { op: 'returnFromGraveyard'; spec: TargetSpec; destination: 'hand' | 'battlefield' | 'top'; tapped?: boolean }
+  | {
+      op: 'returnFromGraveyard';
+      spec: TargetSpec;
+      destination: 'hand' | 'battlefield' | 'top';
+      tapped?: boolean;
+    }
   | { op: 'exileGraveyard'; who: Who }
   | { op: 'counter'; spec: TargetSpec; unless?: number }
   | { op: 'mana'; units: string[][] }

@@ -70,7 +70,7 @@ export function game(other: 'ai' | 'dummy' | 'human' = 'ai', mode: Mode = 'duel'
 export const put = (game: Game, def: string, playerId = 0, sick = false) => {
   const card = createCard(game, def, playerId, 'gone');
   card.zone = 'stack';
-  move(game, card.id, 'battlefield', { ctrl: playerId });
+  move(game, card.id, 'battlefield', { controller: playerId });
   card.summoningSick = sick;
   if (!game.pending) pump(game);
   return card;

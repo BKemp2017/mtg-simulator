@@ -1,0 +1,200 @@
+// Effects on things that are already on the battlefield, and the making of tokens.
+import { hasKeyword, livingPlayers, nameOf, permanents, statsOf } from '../../state.ts';
+import type { StackItem } from '../../types.ts';
+import { damage } from '../damage.ts';
+import { say } from '../log.ts';
+import { playersFor, refTargets } from '../targets.ts';
+import { fireTriggers } from '../triggers.ts';
+import { createToken, leaveZone, move, putInGraveyard } from '../zones.ts';
+import type { EffectOf, EffectRun } from './run.ts';
+import { affectedCards, plural, resolveAmount } from './run.ts';
+
+/** Which card is dealing the damage. Usually the source, but "it deals damage" can mean another card. */
+function damageSource(run: EffectRun, from: EffectOf<'damage'>['from']) {
+  const { game, item, source } = run;
+  const ids: Record<string, number | null | undefined> = {
+    cause: item.cause?.card,
+    attached: source.attached,
+    first: item.firstTargets[0]?.id,
+    target: item.lastTargets[0]?.id,
+  };
+  const id = from && from in ids ? ids[from] : item.card;
+  return game.cards[id ?? item.card] ?? source;
+}
+
+export function dealDamage(run: EffectRun, effect: EffectOf<'damage'>) {
+  const { game, item, index } = run;
+  const source = damageSource(run, effect.from);
+  const total = resolveAmount(run, effect.amount);
+  if (effect.to.sel === 'who') {
+    for (const id of playersFor(game, item, effect.to.who, index))
+      damage(game, source, { kind: 'player', id }, total);
+    return;
+  }
+  const targets = refTargets(game, item, effect.to, index);
+  const wasQuiet = game.quiet;
+  // One log line is easier to read than a dozen.
+  if (targets.length > 4) {
+    say(
+      game,
+      item.controller,
+      `${nameOf(game, source.id)} deals ${total} to each of ${targets.length} targets.`,
+      source.id,
+    );
+    game.quiet = true;
+  }
+  const share = Math.floor(total / targets.length);
+  const leftover = total % targets.length;
+  targets.forEach((target, i) =>
+    damage(game, source, target, effect.divided ? share + (i < leftover ? 1 : 0) : total),
+  );
+  game.quiet = wasQuiet;
+}
+
+export function destroy(run: EffectRun, effect: EffectOf<'destroy'>) {
+  const { game } = run;
+  const doomed: number[] = [];
+  for (const card of affectedCards(run, effect.to)) {
+    if (hasKeyword(game, card, 'indestructible'))
+      say(game, card.controller, `${nameOf(game, card.id)} is indestructible and survives.`, card.id);
+    else if (card.counters.shield > 0) {
+      card.counters.shield--;
+      say(game, card.controller, `A shield counter saves ${nameOf(game, card.id)}.`, card.id);
+    } else doomed.push(card.id);
+  }
+  putInGraveyard(game, doomed, 'is destroyed');
+}
+
+export function exile(run: EffectRun, effect: EffectOf<'exile'>) {
+  for (const card of affectedCards(run, effect.to)) {
+    say(run.game, card.controller, `${nameOf(run.game, card.id)} is exiled.`, card.id);
+    move(run.game, card.id, 'exile');
+  }
+}
+
+export function bounce(run: EffectRun, effect: EffectOf<'bounce'>) {
+  for (const card of affectedCards(run, effect.to)) {
+    say(run.game, card.controller, `${nameOf(run.game, card.id)} returns to its owner's hand.`, card.id);
+    move(run.game, card.id, 'hand');
+  }
+}
+
+/** Put it on top of its owner's library. */
+export function tuck(run: EffectRun, effect: EffectOf<'tuck'>) {
+  for (const card of affectedCards(run, effect.to)) move(run.game, card.id, 'library');
+}
+
+export function tap(run: EffectRun, effect: EffectOf<'tap'>) {
+  for (const card of affectedCards(run, effect.to)) card.tapped = true;
+}
+
+export function untap(run: EffectRun, effect: EffectOf<'untap'>) {
+  for (const card of affectedCards(run, effect.to)) card.tapped = false;
+}
+
+export function exert(run: EffectRun, effect: EffectOf<'exert'>) {
+  for (const card of affectedCards(run, effect.to)) card.skipUntap = true;
+}
+
+export function gainControl(run: EffectRun, effect: EffectOf<'steal'>) {
+  const { game, item } = run;
+  for (const card of affectedCards(run, effect.to)) {
+    leaveZone(game, card);
+    card.controller = item.controller;
+    card.summoningSick = true;
+    card.attacking = null;
+    game.players[item.controller].battlefield.push(card.id);
+    say(game, item.controller, `takes control of ${nameOf(game, card.id)}.`, card.id);
+  }
+}
+
+export function sacrificeIt(run: EffectRun, effect: EffectOf<'sacrificeIt'>) {
+  for (const card of affectedCards(run, effect.to)) {
+    fireTriggers(run.game, 'sacrificed', { card, player: card.controller });
+    putInGraveyard(run.game, [card.id], 'is sacrificed');
+  }
+}
+
+export function addCounters(run: EffectRun, effect: EffectOf<'counters'>) {
+  const { game } = run;
+  for (const card of affectedCards(run, effect.to)) {
+    const count = resolveAmount(run, effect.amount);
+    card.counters[effect.kind] = (card.counters[effect.kind] ?? 0) + count;
+    say(
+      game,
+      card.controller,
+      `${nameOf(game, card.id)} gets ${plural(count, `${effect.kind} counter`)}.`,
+      card.id,
+    );
+  }
+}
+
+/** Until end of turn: change power and toughness, and add keywords. */
+export function pump(run: EffectRun, effect: EffectOf<'pump'>) {
+  const power = resolveAmount(run, effect.power) * (effect.negative?.[0] ? -1 : 1);
+  const toughness = resolveAmount(run, effect.toughness) * (effect.negative?.[1] ? -1 : 1);
+  for (const card of affectedCards(run, effect.to)) {
+    card.tempPower += power;
+    card.tempToughness += toughness;
+    card.tempKeywords.push(...effect.keywords);
+  }
+}
+
+export function makeTokens(run: EffectRun, effect: EffectOf<'token'>) {
+  const { game, player, source } = run;
+  const count = Math.min(resolveAmount(run, effect.amount), 60);
+  if (!count) return;
+  const attacking = effect.attacking && source.attacking ? source.attacking : null;
+  for (let i = 0; i < count; i++) createToken(game, player.id, effect.token, !!effect.tapped, attacking);
+  const { name, power, toughness } = effect.token;
+  const size = power !== undefined ? `${power}/${toughness} ` : '';
+  say(game, player.id, `creates ${count} ${size}${name} token${count > 1 ? 's' : ''}.`);
+}
+
+function fighterOf(item: StackItem, run: EffectRun, fighter: EffectOf<'fight'>['fighter']) {
+  if (fighter === 'self') return run.source;
+  const id = fighter === 'cause' ? item.cause?.card : item.firstTargets[0]?.id;
+  return run.game.cards[id ?? 0];
+}
+
+export function fight(run: EffectRun, effect: EffectOf<'fight'>) {
+  const { game, item, index } = run;
+  const fighter = fighterOf(item, run, effect.fighter);
+  const target = refTargets(game, item, effect.to, index)[0];
+  if (fighter?.zone !== 'battlefield' || !target) return;
+  const other = game.cards[target.id];
+  // Both strike at once, so read both before either is hurt.
+  const power = statsOf(game, fighter).power;
+  const otherPower = statsOf(game, other).power;
+  damage(game, fighter, target, power);
+  damage(game, other, { kind: 'card', id: fighter.id }, otherPower);
+}
+
+export function attach(run: EffectRun, effect: EffectOf<'attach'>) {
+  const { game, item, source, name } = run;
+  for (const card of affectedCards(run, effect.to)) {
+    source.attached = card.id;
+    say(game, item.controller, `attaches ${name} to ${nameOf(game, card.id)}.`, item.card);
+  }
+}
+
+export function crew(run: EffectRun) {
+  if (run.source.zone === 'battlefield') run.source.crewed = true;
+}
+
+/** Add one more of each counter that helps you or hurts an opponent. */
+export function proliferate(run: EffectRun) {
+  const { game, item } = run;
+  for (const card of permanents(game)) {
+    const mine = card.controller === item.controller;
+    for (const kind in card.counters) {
+      const bad = kind.startsWith('-') || kind === 'stun';
+      if (card.counters[kind] > 0 && mine !== bad) card.counters[kind]++;
+    }
+  }
+  for (const player of livingPlayers(game)) {
+    const me = player.id === item.controller;
+    for (const kind in player.counters)
+      if (player.counters[kind] > 0 && me !== (kind === 'poison')) player.counters[kind]++;
+  }
+}

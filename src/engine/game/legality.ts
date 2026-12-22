@@ -1,0 +1,136 @@
+// What a player is allowed to do right now, and the reason when they are not.
+import { getDef } from '../cards.ts';
+import { planMana } from '../mana.ts';
+import { faceOf, isType, statics } from '../state.ts';
+import type { Activated, Card, Game } from '../types.ts';
+import { canPayExtras, crewFor, manaCostOf } from './costs.ts';
+import { hasTargets, legalTargets } from './targets.ts';
+
+export const sorceryTime = (game: Game, playerId: number) =>
+  game.active === playerId &&
+  (game.phase === 'main1' || game.phase === 'main2') &&
+  !game.stack.length &&
+  !game.pending;
+
+export const hasTiming = (game: Game, playerId: number) =>
+  !game.over &&
+  (sorceryTime(game, playerId) ||
+    (game.pending?.kind === 'respond' && game.pending.player === playerId) ||
+    (!game.pending && game.active === playerId && game.phase === 'attackers'));
+
+export const isInstant = (game: Game, card: Card, face = 0) => {
+  const cardFace = getDef(card.def).faces[face];
+  return cardFace.types.includes('Instant') || cardFace.script.keywords.includes('flash');
+};
+
+export function landsLeft(game: Game, playerId: number) {
+  let n = 1 + game.players[playerId].extraLands;
+  for (const { source, ability } of statics(game))
+    if (ability.kind === 'extraLand' && source.controller === playerId) n += ability.amount;
+  return n - game.players[playerId].landsPlayed;
+}
+
+export type Verdict = { ok: true } | { ok: false; why: string };
+
+const refuse = (why: string): Verdict => ({ ok: false, why });
+
+export function canPlayLand(game: Game, playerId: number, id: number, face = 0): Verdict {
+  const card = game.cards[id];
+  if (!getDef(card.def).faces[face]?.types.includes('Land')) return refuse('Not a land.');
+  if (card.zone !== 'hand' || card.owner !== playerId)
+    return refuse('You can only play lands from your hand.');
+  if (!sorceryTime(game, playerId)) return refuse('Lands can only be played in your own main phase.');
+  if (landsLeft(game, playerId) <= 0) return refuse("You've already played a land this turn.");
+  return { ok: true };
+}
+
+export function canCast(game: Game, playerId: number, id: number, face = 0, x = 0): Verdict {
+  const card = game.cards[id];
+  const cardFace = getDef(card.def).faces[face];
+  if (!cardFace || cardFace.types.includes('Land')) return refuse('Lands are played, not cast.');
+  if (card.owner !== playerId || (card.zone !== 'hand' && card.zone !== 'command'))
+    return refuse("You can't cast that from there.");
+  if (!hasTiming(game, playerId))
+    return refuse(
+      game.active === playerId
+        ? 'Finish the current step first.'
+        : "It's not your turn. Only instants and flash cards can be cast now.",
+    );
+  if (!sorceryTime(game, playerId) && !isInstant(game, card, face))
+    return refuse(
+      `${cardFace.types.at(-1)}s can only be cast in your main phase with nothing else happening.`,
+    );
+  if (!planMana(game, playerId, manaCostOf(game, playerId, card, face), x))
+    return refuse(
+      `Not enough mana, or not the right colors. It costs ${
+        manaCostOf(game, playerId, card, face)
+          .filter((s) => s !== '0')
+          .map((s) => `{${s}}`)
+          .join('') || '{0}'
+      }.`,
+    );
+  if (cardFace.script.additionalCost && !canPayExtras(game, playerId, cardFace.script.additionalCost, card))
+    return refuse("You can't pay its extra cost.");
+  if (cardFace.script.enchant && !legalTargets(game, cardFace.script.enchant, playerId, id).length)
+    return refuse("There's nothing it can enchant.");
+  if (
+    (cardFace.types.includes('Instant') || cardFace.types.includes('Sorcery')) &&
+    !hasTargets(game, cardFace.script.spell, playerId, id)
+  )
+    return refuse('There are no legal targets for it.');
+  return { ok: true };
+}
+
+export function abilitiesOf(game: Game, card: Card): { i: number; a: Activated }[] {
+  const z = card.zone === 'hand' ? 'hand' : 'battlefield';
+  return faceOf(card)
+    .script.activated.map((ability, i) => ({ a: ability, i }))
+    .filter(({ a: ability }) => (ability.zone ?? 'battlefield') === z && card.zone === z);
+}
+
+export function canActivate(game: Game, playerId: number, id: number, i: number, x = 0): Verdict {
+  const card = game.cards[id];
+  const ability = faceOf(card).script.activated[i];
+  if (!ability || card.controller !== playerId) return refuse("You don't control it.");
+  if (!hasTiming(game, playerId)) return refuse('Finish the current step first.');
+  if (ability.sorcerySpeed && !sorceryTime(game, playerId))
+    return refuse('That ability works only in your main phase.');
+  if (ability.onceEver && card.spentAbilities?.includes(i)) return refuse('This can only be used once.');
+  if (
+    ability.oncePerTurn &&
+    (ability.cost.loyalty !== undefined
+      ? card.usedAbilities.some((u) => faceOf(card).script.activated[u]?.cost.loyalty !== undefined)
+      : card.usedAbilities.includes(i))
+  )
+    return refuse('Already used this turn.');
+  if (!canPayExtras(game, playerId, ability.cost, card))
+    return refuse(
+      ability.cost.tap && card.summoningSick && isType(card, 'Creature')
+        ? 'It just arrived. Creatures need a turn before using {T} abilities.'
+        : "You can't pay the cost.",
+    );
+  if (
+    !planMana(
+      game,
+      playerId,
+      ability.cost.mana,
+      x,
+      ability.cost.tap || ability.cost.sacrificeSelf ? id : undefined,
+    )
+  )
+    return refuse('Not enough mana.');
+  if (ability.effects[0]?.op === 'crew' && crewFor(game, card, ability.effects[0].amount) === null)
+    return refuse('Not enough untapped creature power to crew it.');
+  if (!hasTargets(game, ability.effects, playerId, id)) return refuse('There are no legal targets.');
+  return { ok: true };
+}
+
+export function instantsReady(game: Game, playerId: number): boolean {
+  return game.players[playerId].hand.some((id) => {
+    const card = game.cards[id];
+    const face = faceOf(card);
+    if (!isInstant(game, card) || !planMana(game, playerId, manaCostOf(game, playerId, card), 0))
+      return false;
+    return !(face.types.includes('Instant') && !hasTargets(game, face.script.spell, playerId, id));
+  });
+}

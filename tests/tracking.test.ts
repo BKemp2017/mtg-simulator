@@ -41,7 +41,7 @@ describe('life', () => {
   it('commander damage, separately from life', () => {
     const state = game('dummy');
     const id = state.players[0].command[0];
-    move(state, id, 'battlefield', { ctrl: 0 });
+    move(state, id, 'battlefield', { controller: 0 });
     state.cards[id].summoningSick = false;
     swing(state, [id]);
     const playerId = statsOf(state, state.cards[id]).power;
@@ -51,7 +51,7 @@ describe('life', () => {
   it('21 commander damage wins', () => {
     const state = game('dummy');
     const id = state.players[0].command[0];
-    move(state, id, 'battlefield', { ctrl: 0 });
+    move(state, id, 'battlefield', { controller: 0 });
     state.cards[id].summoningSick = false;
     state.players[1].commanderDamage[id] = 20;
     swing(state, [id]);

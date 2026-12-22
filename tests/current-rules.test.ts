@@ -84,7 +84,7 @@ describe('commander', () => {
   it('903.9a: the owner may leave it in the graveyard', () => {
     const state = game();
     const id = state.players[0].command[0];
-    move(state, id, 'battlefield', { ctrl: 0 });
+    move(state, id, 'battlefield', { controller: 0 });
     state.cards[id].damage = 9;
     pump(state);
     expect(state.pending?.op).toBe('commandZone');
@@ -95,7 +95,7 @@ describe('commander', () => {
   it('903.9b: also offered when it would go to hand', () => {
     const state = game();
     const id = state.players[0].command[0];
-    move(state, id, 'battlefield', { ctrl: 0 });
+    move(state, id, 'battlefield', { controller: 0 });
     changeByHand(state, { change: 'move', id, to: 'hand' });
     expect(state.pending?.op).toBe('commandZone');
     answer(state, { yes: true });
@@ -108,7 +108,7 @@ describe('commander', () => {
       card('Mourner', 'Enchantment', { text: 'Whenever a creature you control dies, you gain 1 life.' }),
     );
     const id = state.players[0].command[0];
-    move(state, id, 'battlefield', { ctrl: 0 });
+    move(state, id, 'battlefield', { controller: 0 });
     state.cards[id].damage = 9;
     pump(state);
     while (state.pending) answer(state, { yes: true });
@@ -117,7 +117,7 @@ describe('commander', () => {
   it('903.10a counts combat damage only', () => {
     const state = game('dummy');
     const id = state.players[0].command[0];
-    move(state, id, 'battlefield', { ctrl: 0 });
+    move(state, id, 'battlefield', { controller: 0 });
     changeByHand(state, { change: 'damage', id, amount: 1 });
     expect(state.players[1].commanderDamage).toEqual({});
   });

@@ -99,7 +99,7 @@ describe('commander rules', () => {
   it('knocks a player out at 21 commander damage', () => {
     const state = game();
     const id = state.players[0].command[0];
-    move(state, id, 'battlefield', { ctrl: 0 });
+    move(state, id, 'battlefield', { controller: 0 });
     state.cards[id].summoningSick = false;
     state.cards[id].counters['+1/+1'] = 18;
     swing(state, [id]);
