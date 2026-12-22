@@ -1,148 +1,72 @@
 import { useEffect, useState } from 'react';
-import { syncDecks } from './data.ts';
-import type { Setup } from './Home.tsx';
+import { syncDecks } from './decks.ts';
 import { savedGame } from './resume.ts';
+import { RulesStatus } from './RulesStatus.tsx';
+import type { Setup } from './start.ts';
 import { allDecks, foeDeck, getHero, lastDeck, lastFoes, lastLevel, lastMode, quickPlay } from './start.ts';
 
-const LEVEL = { easy: 'Easy', normal: 'Medium', hard: 'Hard' };
-function lastTime(): string {
+const LEVEL_NAMES = { easy: 'Easy', normal: 'Medium', hard: 'Hard' };
+
+/** What Quick play would start, such as "Kaalia against Goreclaw, Medium". */
+function describeQuickPlay(): string {
   const decks = allDecks();
-  const me = lastDeck(decks).name.split(',')[0],
-    mode = lastMode();
-  if (mode === 'goldfish') return `${me}, goldfish practice`;
-  const foes = lastFoes().map((_, i, f) => foeDeck(decks, f, i).name.split(',')[0]);
-  return `${me} against ${mode === 'horde' ? 'the horde' : mode === 'duel' ? foes[0] : `${foes[0]}, ${foes[1]} and ${foes[2]}`}, ${LEVEL[lastLevel()]}`;
+  const mode = lastMode();
+  const shortName = (name: string) => name.split(',')[0];
+  const mine = shortName(lastDeck(decks).name);
+  if (mode === 'goldfish') return `${mine}, goldfish practice`;
+  const chosen = lastFoes();
+  const [first, second, third] = chosen.map((_, i) => shortName(foeDeck(decks, chosen, i).name));
+  const rivals = {
+    horde: 'the horde',
+    duel: first,
+    pod: `${first}, ${second} and ${third}`,
+  };
+  return `${mine} against ${rivals[mode]}, ${LEVEL_NAMES[lastLevel()]}`;
 }
-interface Status {
-  checkedAgainst: string;
-  commanderDate: string;
-  uses: number;
-  latest: string | null;
-  changed: { rule: string; now: string | null }[];
-  offline?: boolean;
-}
-const day = (d: string) =>
-  new Date(`${d}T12:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
-function Rules() {
-  const [s, setS] = useState<Status | null>(null);
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    fetch('/api/rules')
-      .then((r) => (r.ok ? r.json() : null))
-      .then(setS)
-      .catch(() => {});
-  }, []);
-  if (!s) return null;
-  const newer = !!s.latest && s.latest > s.checkedAgainst;
-  const short = newer
-    ? s.changed.length
-      ? 'New rules are out'
-      : 'Rules up to date'
-    : s.latest
-      ? 'Rules up to date'
-      : `Rules from ${day(s.checkedAgainst)}`;
-  return (
-    <>
-      <button className={`btn rules ${newer && s.changed.length ? 'new' : ''}`} onClick={() => setOpen(true)}>
-        {short}
-      </button>
-      {open && (
-        <div className="modal" onClick={() => setOpen(false)}>
-          <div className="sheet" role="dialog" aria-label="Rules" onClick={(e) => e.stopPropagation()}>
-            <header>
-              <h2>Rules</h2>
-              <button className="btn quiet" onClick={() => setOpen(false)}>
-                Close
-              </button>
-            </header>
-            <p>
-              This version was checked against the official Comprehensive Rules of{' '}
-              <b>{day(s.checkedAgainst)}</b> and the Commander update of <b>{day(s.commanderDate)}</b>.
-            </p>
-            {!s.latest ? (
-              <p>The official rules page couldn't be reached to look for a newer version.</p>
-            ) : !newer ? (
-              <p>That's the newest version.{s.offline ? ' (From the last successful check.)' : ''}</p>
-            ) : s.changed.length ? (
-              <>
-                <p>
-                  A newer version came out on <b>{day(s.latest)}</b>. {s.changed.length} of the {s.uses} rules
-                  this game relies on changed, so it may not match until it's updated:
-                </p>
-                <ul>
-                  {s.changed.map((c) => (
-                    <li key={c.rule}>
-                      <b>{c.rule}</b> {c.now ?? 'This rule was moved or removed.'}
-                    </li>
-                  ))}
-                </ul>
-              </>
-            ) : (
-              <p>
-                A newer version came out on <b>{day(s.latest)}</b>, but none of the {s.uses} rules this game
-                relies on changed.
-              </p>
-            )}
-            <p>
-              <b>Updates by itself:</b> card wording, the banned list and the Game Changers list, at least
-              every two days when you load a deck.
-            </p>
-            <p>
-              <b>Needs a new version of the game:</b> changes to how the rules work.
-            </p>
-            <p>
-              <a href="https://magic.wizards.com/en/rules" target="_blank" rel="noreferrer">
-                Read the official rules
-              </a>
-            </p>
-          </div>
-        </div>
-      )}
-    </>
-  );
-}
-export function Title({
-  onStart,
-  onResume,
-  onHome,
-}: {
-  onStart: (s: Setup) => void;
+
+interface TitleProps {
+  onStart: (setup: Setup) => void;
   onResume: () => void;
-  onHome: (f: 'play' | 'decks') => void;
-}) {
+  onHome: (focus: 'play' | 'decks') => void;
+}
+
+const CARD_BACK = '/img/back.jpg';
+
+export function Title({ onStart, onResume, onHome }: TitleProps) {
   const [hero] = useState(getHero);
   const [saved] = useState(savedGame);
-  const [bad, setBad] = useState<Record<string, boolean>>({});
+  const [failed, setFailed] = useState({ card: false, art: false, back: false });
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-  const [last, setLast] = useState(lastTime);
+  const [error, setError] = useState('');
+  const [quickPlayText, setQuickPlayText] = useState(describeQuickPlay);
   useEffect(() => {
     syncDecks()
-      .then(() => setLast(lastTime()))
-      .catch(() => {
-        /* this browser's copy is fine */
-      });
+      .then(() => setQuickPlayText(describeQuickPlay()))
+      .catch(() => {}); // this browser's copy is fine
   }, []);
-  const quick = async () => {
+
+  const startQuickPlay = async () => {
     setBusy(true);
-    setErr('');
+    setError('');
     try {
       onStart(await quickPlay());
-    } catch (e) {
+    } catch (problem) {
       setBusy(false);
-      setErr(
-        e instanceof Error && e.message.includes('commander')
-          ? e.message
+      const aboutCommander = problem instanceof Error && problem.message.includes('commander');
+      setError(
+        aboutCommander
+          ? problem.message
           : "Couldn't load the cards. Check your internet connection, or press New game to choose another deck.",
       );
     }
   };
-  const fail = (k: string) => setBad((b) => ({ ...b, [k]: true }));
-  const card = hero && !bad.card ? `/img/large/${hero.id}-front.jpg` : '/img/back.jpg';
-  const art = hero && !bad.art ? `/img/art/${hero.id}-front.jpg` : null;
+
+  const showHero = hero && !failed.card;
+  const cardImage = showHero ? `/img/large/${hero.id}-front.jpg` : CARD_BACK;
+  const art = hero && !failed.art ? `/img/art/${hero.id}-front.jpg` : null;
   return (
     <main className={`title ${art ? 'hasart' : ''}`}>
-      {art && <img className="tart" src={art} alt="" onError={() => fail('art')} />}
+      {art && <img className="tart" src={art} alt="" onError={() => setFailed({ ...failed, art: true })} />}
       <div className="tmenu">
         <h1>
           Commander <br />
@@ -159,9 +83,9 @@ export function Title({
               </span>
             </button>
           )}
-          <button className={`tb ${saved ? '' : 'first'}`} onClick={quick} disabled={busy}>
+          <button className={`tb ${saved ? '' : 'first'}`} onClick={startQuickPlay} disabled={busy}>
             <b>{busy ? 'Shuffling up…' : 'Quick play'}</b>
-            <span>{last}</span>
+            <span>{quickPlayText}</span>
           </button>
           <button className="tb" onClick={() => onHome('play')} disabled={busy}>
             <b>New game</b>
@@ -172,25 +96,25 @@ export function Title({
             <span>Add, edit or browse decks</span>
           </button>
         </nav>
-        {err && (
+        {error && (
           <p className="alert" role="alert">
-            {err}
+            {error}
           </p>
         )}
       </div>
       <div className="tcard">
-        {bad.back && card === '/img/back.jpg' ? (
+        {!showHero && failed.back ? (
           <div className="plainback" />
         ) : (
           <img
-            key={card}
-            src={card}
-            alt={hero && !bad.card ? hero.name : 'Magic card back'}
-            onError={() => fail(card === '/img/back.jpg' ? 'back' : 'card')}
+            key={cardImage}
+            src={cardImage}
+            alt={showHero ? hero.name : 'Magic card back'}
+            onError={() => setFailed({ ...failed, [showHero ? 'card' : 'back']: true })}
           />
         )}
       </div>
-      <Rules />
+      <RulesStatus />
       <p className="tcredit">
         {art && hero?.artist ? `${hero.name}, art by ${hero.artist}. ` : ''}Unofficial fan content. Card
         images © Wizards of the Coast.

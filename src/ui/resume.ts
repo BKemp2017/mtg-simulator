@@ -1,41 +1,44 @@
 // Keeps the current game in this browser, so closing the app or losing the tab doesn't end it.
 import { allRaw, define } from '../engine/cards.ts';
 import type { Game, RawCard } from '../engine/types.ts';
-import type { Setup } from './Home.tsx';
+import { forget, readStored, store } from './prefs.ts';
+import type { Setup } from './start.ts';
 
-const G = 'commander-trainer.game.v2',
-  C = 'commander-trainer.game-cards';
-let cards = 0;
+/** Change the number whenever the shape of a saved game changes, so old saves are ignored. */
+const GAME = 'game.v3';
+const CARDS = 'game-cards';
+
+export interface SavedGame {
+  setup: Setup;
+  game: Game;
+}
+
+/** Card text is large and rarely changes, so it's only written again when there are new cards. */
+let savedCards = 0;
+
 export function saveGame(setup: Setup, game: Game) {
-  try {
-    const raws = allRaw();
-    if (raws.length !== cards) {
-      localStorage.setItem(C, JSON.stringify(raws));
-      cards = raws.length;
-    }
-    localStorage.setItem(G, JSON.stringify({ setup, game: { ...game, log: game.log.slice(-120) } }));
-  } catch {
-    clearGame();
-  }
+  const cards = allRaw();
+  const recent: SavedGame = { setup, game: { ...game, log: game.log.slice(-120) } };
+  const cardsSaved = cards.length === savedCards || store(CARDS, JSON.stringify(cards));
+  if (cardsSaved && store(GAME, JSON.stringify(recent))) savedCards = cards.length;
+  else clearGame();
 }
+
 export function clearGame() {
-  try {
-    localStorage.removeItem(G);
-    localStorage.removeItem(C);
-  } catch {
-    /* nothing saved */
-  }
-  cards = 0;
+  forget(GAME);
+  forget(CARDS);
+  savedCards = 0;
 }
-export function savedGame(): { setup: Setup; game: Game } | null {
+
+export function savedGame(): SavedGame | null {
+  const game = readStored(GAME);
+  const cards = readStored(CARDS);
+  if (!game || !cards) return null;
   try {
-    const g = localStorage.getItem(G),
-      c = localStorage.getItem(C);
-    if (!g || !c) return null;
-    (JSON.parse(c) as RawCard[]).forEach(define);
-    const v = JSON.parse(g);
-    return v?.game?.players?.length && !v.game.over ? v : null;
+    (JSON.parse(cards) as RawCard[]).forEach(define);
+    const saved = JSON.parse(game) as SavedGame;
+    return saved.game.players.length && !saved.game.over ? saved : null;
   } catch {
-    return null;
+    return null; // damaged save
   }
 }

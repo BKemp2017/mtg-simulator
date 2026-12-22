@@ -1,37 +1,44 @@
 import { useState } from 'react';
 import type { Game } from '../engine/types.ts';
-import { Home } from './Home.tsx';
-import type { Setup } from './Home.tsx';
+import { Home } from './home/Home.tsx';
 import { clearGame, savedGame } from './resume.ts';
-import { Table } from './Table.tsx';
+import type { Setup } from './start.ts';
+import { Table } from './table/Table.tsx';
 import { Title } from './Title.tsx';
 
 type Screen =
   | { at: 'title' }
   | { at: 'home'; focus: 'play' | 'decks' }
-  | { at: 'game'; s: Setup; n: number; saved?: Game };
+  /** A new `key` deals a new game, even with the same setup. */
+  | { at: 'game'; key: number; setup: Setup; saved?: Game };
+
 export function App() {
-  const [on, go] = useState<Screen>({ at: 'title' });
-  const start = (setup: Setup) => go({ at: 'game', s: setup, n: Date.now() });
+  const [screen, goTo] = useState<Screen>({ at: 'title' });
+  const start = (setup: Setup) => goTo({ at: 'game', key: Date.now(), setup });
   const resume = () => {
-    const v = savedGame();
-    if (v) go({ at: 'game', s: v.setup, n: Date.now(), saved: v.game });
+    const saved = savedGame();
+    if (saved) goTo({ at: 'game', key: Date.now(), setup: saved.setup, saved: saved.game });
   };
-  if (on.at === 'title')
-    return <Title onStart={start} onResume={resume} onHome={(focus) => go({ at: 'home', focus })} />;
-  if (on.at === 'home')
-    return <Home focus={on.focus} onStart={start} onResume={resume} onTitle={() => go({ at: 'title' })} />;
-  return (
-    <Table
-      key={on.n}
-      setup={on.s}
-      saved={on.saved}
-      onTitle={() => go({ at: 'title' })}
-      onExit={() => {
-        clearGame();
-        go({ at: 'home', focus: 'play' });
-      }}
-      onAgain={() => start(on.s)}
-    />
-  );
+  switch (screen.at) {
+    case 'title':
+      return <Title onStart={start} onResume={resume} onHome={(focus) => goTo({ at: 'home', focus })} />;
+    case 'home':
+      return (
+        <Home focus={screen.focus} onStart={start} onResume={resume} onTitle={() => goTo({ at: 'title' })} />
+      );
+    case 'game':
+      return (
+        <Table
+          key={screen.key}
+          setup={screen.setup}
+          saved={screen.saved}
+          onTitle={() => goTo({ at: 'title' })}
+          onExit={() => {
+            clearGame();
+            goTo({ at: 'home', focus: 'play' });
+          }}
+          onAgain={() => start(screen.setup)}
+        />
+      );
+  }
 }

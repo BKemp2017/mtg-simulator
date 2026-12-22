@@ -1,0 +1,119 @@
+// The strip between you and your opponents: phases, what just happened, and the buttons to move on.
+import { canAttack, nameOf } from '../../engine/state.ts';
+import { PHASES } from '../../engine/teach.ts';
+import type { MainButton } from './mainButton.ts';
+import { endTurn } from './mainButton.ts';
+import { MiniCard } from './MiniCard.tsx';
+import { useTable } from './TableContext.ts';
+import { ME } from './useGame.ts';
+
+interface MiddleBarProps {
+  main: MainButton | null;
+  canUndo: boolean;
+  undo: () => void;
+  /** On a phone, the side panel is hidden until you ask for it. */
+  panelOpen: boolean;
+  setPanelOpen: (open: boolean) => void;
+}
+
+export function MiddleBar(props: MiddleBarProps) {
+  const { game } = useTable();
+  return (
+    <section className="mid">
+      <ol className="track">
+        {PHASES.map(({ id, label, phases, help }) => (
+          <li key={id} className={phases.includes(game.phase) ? 'on' : ''} title={help}>
+            {label}
+          </li>
+        ))}
+      </ol>
+      <div className="ticker" aria-live="polite">
+        {game.stack.length > 0 ? <Stack /> : <LastRivalMove />}
+      </div>
+      <Buttons {...props} />
+    </section>
+  );
+}
+
+/** Spells and abilities that haven't happened yet. The next one to happen comes first. */
+function Stack() {
+  const { game } = useTable();
+  const next = game.stack.slice(-3).reverse();
+  return (
+    <>
+      <b>Waiting to happen</b>
+      {next.map((item) => (
+        <MiniCard key={item.id} id={item.card} face={item.face} />
+      ))}
+      <span className="tt">{nameOf(game, next[0].card)}</span>
+    </>
+  );
+}
+
+function LastRivalMove() {
+  const { game } = useTable();
+  const line = game.log.findLast((line) => line.card !== undefined && line.player !== ME);
+  if (!line) return null;
+  return (
+    <>
+      <MiniCard id={line.card!} />
+      <span className="tt">
+        <b>{game.players[line.player].name}</b> {line.text}
+      </span>
+    </>
+  );
+}
+
+function Buttons({ main, canUndo, undo, panelOpen, setPanelOpen }: MiddleBarProps) {
+  const { game, phone, decision, selection, hints, act } = useTable();
+  const selectAll = () =>
+    selection.attackWith(game.players[ME].battlefield.filter((id) => canAttack(game, game.cards[id])));
+  const showHint = () => {
+    setPanelOpen(true);
+    if (hints.level === 'none') hints.showMore();
+  };
+  return (
+    <div className="acts">
+      {phone && (
+        <>
+          <button className="btn quiet" disabled={!canUndo} onClick={undo}>
+            Undo
+          </button>
+          {hints.available && (
+            <button className="btn hintb" onClick={showHint}>
+              Hint
+            </button>
+          )}
+          <button className="btn" onClick={() => setPanelOpen(!panelOpen)}>
+            {panelOpen ? 'Close' : 'Log'}
+          </button>
+        </>
+      )}
+      {decision?.kind === 'attack' && (
+        <button className="btn" onClick={selectAll}>
+          Select all
+        </button>
+      )}
+      {decision?.kind === 'main' && game.phase === 'main1' && !panelOpen && (
+        <button className="btn" onClick={() => act(endTurn)}>
+          End turn
+        </button>
+      )}
+      {main ? (
+        <button className={`btn go ${main.red ? 'red' : ''}`} onClick={main.press}>
+          {main.label}
+        </button>
+      ) : (
+        <WhoseMove />
+      )}
+    </div>
+  );
+}
+
+function WhoseMove() {
+  const { game, phone, decision, thinking } = useTable();
+  let text = `${game.players[thinking].name} is thinking…`;
+  if (game.over) text = '';
+  else if (decision) text = phone ? 'Your choice' : 'Choose in the panel on the right';
+  return <span className="dim">{text}</span>;
+}

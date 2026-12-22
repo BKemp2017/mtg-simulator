@@ -1,19 +1,30 @@
 // Turns "this deck, this mode, these opponents" into a game that's ready to deal.
-import type { Mode, RawCard } from '../engine/types.ts';
+import green from '../data/decks/green.txt?raw';
+import kaalia from '../data/decks/kaalia.txt?raw';
+import red from '../data/decks/red.txt?raw';
+import white from '../data/decks/white.txt?raw';
 import { getDef } from '../engine/cards.ts';
 import type { Deck } from '../engine/deck.ts';
 import { deckCards } from '../engine/deck.ts';
 import type { SeatSpec } from '../engine/game.ts';
-import { HORDE, HORDE_CARDS, hordeDeck } from '../engine/horde.ts';
 import type { Difficulty } from '../engine/horde.ts';
-import type { SavedDeck } from './data.ts';
-import { fetchCards, loadDeck, savedDecks } from './data.ts';
-import type { Setup } from './Home.tsx';
-import { getPref, setPref } from './prefs.ts';
-import kaalia from '../data/decks/kaalia.txt?raw';
-import green from '../data/decks/green.txt?raw';
-import red from '../data/decks/red.txt?raw';
-import white from '../data/decks/white.txt?raw';
+import { HORDE, HORDE_CARDS, hordeDeck } from '../engine/horde.ts';
+import type { Mode, Skill } from '../engine/types.ts';
+import { fetchCards } from './cardServer.ts';
+import type { SavedDeck } from './decks.ts';
+import { loadDeck, savedDecks } from './decks.ts';
+import { getPref, readStored, setPref } from './prefs.ts';
+
+/** Everything `newGame` needs. Kept around for "Play again". */
+export interface Setup {
+  mode: Mode;
+  seats: SeatSpec[];
+  hordeSetup?: number;
+  skill?: Skill;
+}
+
+/** Smaller decks run out of cards too fast to be worth playing. */
+export const SMALLEST_DECK = 40;
 
 export const BUILTIN: SavedDeck[] = [
   { id: 'kaalia', name: 'Kaalia, demons and dragons', text: kaalia, builtin: true },
@@ -21,25 +32,22 @@ export const BUILTIN: SavedDeck[] = [
   { id: 'red', name: 'Krenko, goblin swarm', text: red, builtin: true },
   { id: 'white', name: 'Lyra, angels', text: white, builtin: true },
 ];
-export const FOES = ['green', 'red', 'white'];
-const read = (k: string) => {
-  try {
-    return localStorage.getItem(`commander-trainer.${k}`);
-  } catch {
-    return null;
-  }
-};
+const DEFAULT_FOES = ['green', 'red', 'white'];
+
+// ---- What you chose last time ----
 
 export const allDecks = () => [...savedDecks(), ...BUILTIN];
-export const lastDeck = (decks: SavedDeck[]) => decks.find((saved) => saved.id === read('deck')) ?? decks[0];
+export const lastDeck = (decks: SavedDeck[]) =>
+  decks.find((deck) => deck.id === readStored('deck')) ?? decks[0];
 export const lastMode = () => getPref<Mode>('mode', ['goldfish', 'horde', 'duel', 'pod'], 'goldfish');
 export const lastLevel = () => getPref<Difficulty>('difficulty', ['easy', 'normal', 'hard'], 'easy');
 export const lastFoes = () => {
-  const v = (read('foes') ?? '').split(',');
-  return FOES.map((f, i) => v[i] || f);
+  const saved = (readStored('foes') ?? '').split(',');
+  return DEFAULT_FOES.map((foe, i) => saved[i] || foe);
 };
+/** The deck for one opponent. Falls back to a starter deck if the chosen one was deleted. */
 export const foeDeck = (decks: SavedDeck[], foes: string[], i: number) =>
-  decks.find((saved) => saved.id === foes[i]) ?? BUILTIN.find((saved) => saved.id === FOES[i])!;
+  decks.find((deck) => deck.id === foes[i]) ?? BUILTIN.find((deck) => deck.id === DEFAULT_FOES[i])!;
 
 /** The commander on the title screen. Nothing is stored until you've played or added a deck. */
 export interface Hero {
@@ -47,66 +55,91 @@ export interface Hero {
   name: string;
   artist?: string;
 }
-export const getHero = (): Hero | null => {
+export function getHero(): Hero | null {
   try {
-    const h = JSON.parse(read('hero') ?? 'null');
-    return typeof h?.id === 'string' && typeof h?.name === 'string' ? h : null;
+    const hero = JSON.parse(readStored('hero') ?? 'null');
+    return typeof hero?.id === 'string' && typeof hero?.name === 'string' ? hero : null;
   } catch {
     return null;
   }
-};
+}
 export function setHero(deck: Deck) {
   if (!deck.commanders.length) return;
-  const definition = getDef(deck.commanders[0]);
-  setPref(
-    'hero',
-    JSON.stringify({ id: definition.id, name: definition.faces[0].name, artist: definition.raw.artist }),
-  );
+  const { id, faces, raw } = getDef(deck.commanders[0]);
+  setPref('hero', JSON.stringify({ id, name: faces[0].name, artist: raw.artist }));
 }
 
-export async function buildGame(o: {
+// ---- Building the game ----
+
+interface GameChoices {
   deck: Deck;
   mode: Mode;
   level: Difficulty;
   decks: SavedDeck[];
   foes: string[];
-}): Promise<Setup> {
-  const { deck, mode, level } = o;
-  const seats: SeatSpec[] = [
-    { name: 'You', seat: 'human', commanders: deck.commanders, cards: deckCards(deck) },
-  ];
-  if (mode === 'goldfish') seats.push({ name: 'Practice target', seat: 'dummy', commanders: [], cards: [] });
-  if (mode === 'horde') {
-    const { cards } = await fetchCards(HORDE_CARDS.map(([name]) => ({ name })));
+}
+
+export async function buildGame({ deck, mode, level, decks, foes }: GameChoices): Promise<Setup> {
+  const you: SeatSpec = {
+    name: 'You',
+    seat: 'human',
+    commanders: deck.commanders,
+    cards: deckCards(deck),
+  };
+  const others = await otherSeats(mode, level, (i) => foeDeck(decks, foes, i));
+  setHero(deck);
+  return {
+    mode,
+    seats: [you, ...others],
+    skill: level,
+    hordeSetup: mode === 'horde' ? HORDE[level].setup : 0,
+  };
+}
+
+async function otherSeats(
+  mode: Mode,
+  level: Difficulty,
+  deckFor: (i: number) => SavedDeck,
+): Promise<SeatSpec[]> {
+  switch (mode) {
+    case 'goldfish':
+      return [{ name: 'Practice target', seat: 'dummy', commanders: [], cards: [] }];
+    case 'horde': {
+      const { cards } = await fetchCards(HORDE_CARDS.map(([name]) => ({ name })));
+      const found = cards.filter((card) => card !== null);
+      return [{ name: 'The horde', seat: 'horde', commanders: [], cards: hordeDeck(found, level) }];
+    }
+    case 'duel':
+      return computerSeats([deckFor(0)]);
+    case 'pod':
+      return computerSeats([deckFor(0), deckFor(1), deckFor(2)]);
+  }
+}
+
+async function computerSeats(decks: SavedDeck[]): Promise<SeatSpec[]> {
+  const seats: SeatSpec[] = [];
+  for (const saved of decks) {
+    const deck = await loadDeck(saved);
+    if (!deck.commanders.length) throw new Error(`${saved.name} has no commander.`);
+    // Opponents go by their commander's first name: "Krenko", then "Krenko 2".
+    const name = getDef(deck.commanders[0]).name.split(/[,/]/)[0].trim();
+    let uniqueName = name;
+    for (let n = 2; seats.some((seat) => seat.name === uniqueName); n++) uniqueName = `${name} ${n}`;
     seats.push({
-      name: 'The horde',
-      seat: 'horde',
-      commanders: [],
-      cards: hordeDeck(
-        cards.filter((raw): raw is RawCard => !!raw),
-        level,
-      ),
+      name: uniqueName,
+      seat: 'ai',
+      commanders: deck.commanders,
+      cards: deckCards(deck),
     });
   }
-  if (mode === 'duel' || mode === 'pod')
-    for (const i of mode === 'duel' ? [0] : [0, 1, 2]) {
-      const saved = foeDeck(o.decks, o.foes, i);
-      const d = await loadDeck(saved);
-      if (!d.commanders.length) throw new Error(`${saved.name} has no commander.`);
-      const base = getDef(d.commanders[0]).name.split(/[,/]/)[0].trim();
-      let name = base;
-      for (let k = 2; seats.some((seat) => seat.name === name); k++) name = `${base} ${k}`;
-      seats.push({ name, seat: 'ai', commanders: d.commanders, cards: deckCards(d) });
-    }
-  setHero(deck);
-  return { mode, seats, skill: level, hordeSetup: mode === 'horde' ? HORDE[level].setup : 0 };
+  return seats;
 }
+
 /** Same deck, mode and opponents as last time. */
 export async function quickPlay(): Promise<Setup> {
   const decks = allDecks();
   const deck = await loadDeck(lastDeck(decks));
   if (!deck.commanders.length) throw new Error(`${deck.name} has no commander.`);
-  if (deck.commanders.length + deck.rows.reduce((a, r) => a + r.count, 0) < 40)
-    throw new Error('missing cards');
+  if (deck.commanders.length + deckCards(deck).length < SMALLEST_DECK) throw new Error('missing cards');
   return buildGame({ deck, mode: lastMode(), level: lastLevel(), decks, foes: lastFoes() });
 }

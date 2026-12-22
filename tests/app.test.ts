@@ -182,7 +182,7 @@ describe('saved game', () => {
     state.over = true;
     saveGame({} as never, state);
     expect(savedGame()).toBeNull();
-    localStorage.setItem('commander-trainer.game.v2', '{oops');
+    localStorage.setItem('commander-trainer.game.v3', '{oops');
     expect(savedGame()).toBeNull();
   });
   it('remembers choices, and ignores bad ones', () => {

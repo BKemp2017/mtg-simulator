@@ -1,78 +1,76 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import type { CardDef } from '../engine/types.ts';
 import { getDef } from '../engine/cards.ts';
-import { imageUrl, onTokens, tokenCount, wantToken } from './data.ts';
+import type { CardDef, Face } from '../engine/types.ts';
+import { imageUrl, onTokenImages, tokenImageCount, wantTokenImage } from './images.ts';
 
-const PIP: Record<string, string> = {
+const COLORLESS = '#c3bfb8';
+const PIP_COLORS: Record<string, string> = {
   W: '#f3ecd2',
   U: '#7db7e8',
   B: '#a99bb0',
   R: '#ee8467',
   G: '#79b98a',
-  C: '#c3bfb8',
+  C: COLORLESS,
 };
+
+/** Mana symbols, such as {2}{R}. */
 export function Pips({ cost }: { cost: string[] }) {
+  const symbols = cost.length === 1 ? cost : cost.filter((symbol) => symbol !== '0');
   return (
     <span className="pips">
-      {cost
-        .filter((s) => s !== '0' || cost.length === 1)
-        .map((s, i) => (
-          <i key={i} style={{ background: PIP[s.split('/')[0]] ?? '#c3bfb8' }}>
-            {s}
-          </i>
-        ))}
+      {symbols.map((symbol, i) => (
+        <i key={i} style={{ background: PIP_COLORS[symbol.split('/')[0]] ?? COLORLESS }}>
+          {symbol}
+        </i>
+      ))}
     </span>
   );
 }
 
-/** A real card scan. Until it loads, or when offline, the same information is drawn as plain text. */
-export function CardImage({
-  def,
-  face = 0,
-  size = 'normal',
-}: {
+/** The card as plain text, for when there's no image yet. */
+function TextCard({ face }: { face: Face }) {
+  const { colors } = face;
+  const style = { '--c': PIP_COLORS[colors[0] ?? 'C'], '--c2': PIP_COLORS[colors.at(-1) ?? 'C'] };
+  return (
+    <span className="proxy" style={style as React.CSSProperties}>
+      <span className="ph">
+        <b>{face.name}</b>
+        <Pips cost={face.cost} />
+      </span>
+      <span className="pt">{face.typeLine}</span>
+      <span className="px">{face.text}</span>
+      {face.powerToughness && <span className="pp">{face.powerToughness}</span>}
+    </span>
+  );
+}
+
+interface CardImageProps {
   def: string | CardDef;
   face?: number;
   size?: 'normal' | 'large';
-}) {
-  const definition = typeof def === 'string' ? getDef(def) : def;
-  useSyncExternalStore(onTokens, tokenCount);
-  useEffect(() => {
-    if (definition.id.startsWith('tok:')) wantToken(definition.id);
-  }, [definition.id]);
-  const url = imageUrl(definition, face, size);
-  const [bad, setBad] = useState<string | null>(null);
-  const [ok, setOk] = useState<string | null>(null);
-  const cardFace = definition.faces[face] ?? definition.faces[0];
+}
+
+/** A real card scan. Until it loads, or when offline, the same information is drawn as plain text. */
+export function CardImage({ def, face: faceIndex = 0, size = 'normal' }: CardImageProps) {
+  const card = typeof def === 'string' ? getDef(def) : def;
+  const face = card.faces[faceIndex] ?? card.faces[0];
+  useSyncExternalStore(onTokenImages, tokenImageCount);
+  useEffect(() => void wantTokenImage(card.id), [card.id]);
+  const url = imageUrl(card, faceIndex, size);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
+  const isLoaded = url !== null && loadedUrl === url;
   return (
-    <span className="ci" data-colors={cardFace.colors.join('') || 'C'}>
-      {(!url || ok !== url) && (
-        <span
-          className="proxy"
-          style={
-            {
-              '--c': PIP[cardFace.colors[0] ?? 'C'],
-              '--c2': PIP[cardFace.colors.at(-1) ?? 'C'],
-            } as React.CSSProperties
-          }
-        >
-          <span className="ph">
-            <b>{cardFace.name}</b>
-            <Pips cost={cardFace.cost} />
-          </span>
-          <span className="pt">{cardFace.typeLine}</span>
-          <span className="px">{cardFace.text}</span>
-          {cardFace.powerToughness && <span className="pp">{cardFace.powerToughness}</span>}
-        </span>
-      )}
-      {url && bad !== url && (
+    <span className="ci" data-colors={face.colors.join('') || 'C'}>
+      {!isLoaded && <TextCard face={face} />}
+      {url && failedUrl !== url && (
         <img
           src={url}
-          alt={cardFace.name}
+          alt={face.name}
           draggable={false}
-          onLoad={() => setOk(url)}
-          onError={() => setBad(url)}
-          style={{ opacity: ok === url ? 1 : 0 }}
+          onLoad={() => setLoadedUrl(url)}
+          onError={() => setFailedUrl(url)}
+          style={{ opacity: isLoaded ? 1 : 0 }}
         />
       )}
     </span>

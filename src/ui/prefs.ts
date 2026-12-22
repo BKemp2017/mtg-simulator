@@ -5,19 +5,38 @@ export const COACHING: { id: Coaching; name: string }[] = [
   { id: 'nudge', name: 'Nudges only: clues, no answers' },
   { id: 'off', name: 'Off: play on your own' },
 ];
-export function getPref<T extends string>(k: string, ok: readonly T[], fallback: T): T {
+
+const keyFor = (name: string) => `commander-trainer.${name}`;
+
+/** Private windows can refuse storage. The app works without it, so every read and write is safe. */
+export function readStored(name: string): string | null {
   try {
-    const v = localStorage.getItem(`commander-trainer.${k}`) as T;
-    return ok.includes(v) ? v : fallback;
+    return localStorage.getItem(keyFor(name));
   } catch {
-    return fallback;
+    return null;
   }
 }
-export function setPref(k: string, v: string) {
+/** Returns false if it couldn't be saved. */
+export function store(name: string, value: string): boolean {
   try {
-    localStorage.setItem(`commander-trainer.${k}`, v);
+    localStorage.setItem(keyFor(name), value);
+    return true;
   } catch {
-    /* private window */
+    return false;
   }
 }
+export function forget(name: string) {
+  try {
+    localStorage.removeItem(keyFor(name));
+  } catch {
+    // nothing was saved
+  }
+}
+
+/** A saved choice, or the fallback if there isn't one or it's no longer an option. */
+export function getPref<T extends string>(name: string, allowed: readonly T[], fallback: T): T {
+  const saved = readStored(name) as T;
+  return allowed.includes(saved) ? saved : fallback;
+}
+export const setPref = store;
 export const getCoaching = () => getPref<Coaching>('coaching', ['full', 'nudge', 'off'], 'full');
