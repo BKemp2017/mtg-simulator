@@ -1,3 +1,4 @@
+// What "Test it" found: how each option did over many quick games.
 import type { SimResult, SimRow } from '../../engine/sim.ts';
 import type { LookAhead } from './useLookAhead.ts';
 import { useTable } from './TableContext.ts';

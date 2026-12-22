@@ -1,3 +1,4 @@
+// Starts the app.
 import '@fontsource-variable/archivo/wdth.css';
 import { createRoot } from 'react-dom/client';
 import { App } from './ui/App.tsx';

@@ -133,7 +133,6 @@ The deck view also estimates your deck's bracket from its Game Changers, fast ma
 
 ### Simplified for now
 
-
 - You're offered a chance to respond when an opponent casts a spell, after attacks, after blocks, and as each opponent's turn ends. You need an instant or flash card you can afford.
 - Battles can't be attacked.
 - Kicker, flashback and similar alternative ways to cast are done by hand. Split and adventure cards use their first half. Double-faced lands and spells let you choose a side.
@@ -144,12 +143,39 @@ The deck view also estimates your deck's bracket from its Game Changers, fast ma
 
 ## How it's put together
 
-- `src/engine/` is the rules engine. It has no UI code, and a game is plain data, which is what makes undo and look-ahead possible.
-  - `parse.ts` turns card text into effects, `game.ts` is the referee, `ai.ts` makes decisions, `sim.ts` plays ahead, `teach.ts` holds the coach's words.
-- `src/ui/` is the React app.
-- `server/` is a small local server that fetches from Scryfall within its rate limits and caches everything. It gets precon lists from MTGJSON and keeps your decks in `.data/decks.json`. It only listens on this computer; Tailscale forwards to it.
+Every file starts with what it's for, and files stay short enough to read in one sitting.
 
-`npm run dev` starts a live-reloading version and `npm test` runs the tests. `npm run test:coverage` shows what they cover. `tests/current-rules.test.ts` names the official rule behind each test, and `tests/legal.test.ts` plays whole games checking that everything the computer or the coach suggests is legal.
+| Folder | What's in it |
+| --- | --- |
+| `src/engine/` | The rules engine. It has no UI code. A game is plain data, which is what makes undo and look-ahead possible |
+| `src/engine/parse/` | Reads a card's text and turns it into effects |
+| `src/engine/game/` | The referee: turns, casting, combat, triggers, and changes by hand |
+| `src/engine/ai/` | How the computer decides. The coach's hints use the same code |
+| `src/ui/` | The React app. `table/` is the game itself and `home/` is where you pick decks and opponents |
+| `server/` | A small local server. It gets cards from Scryfall and precons from MTGJSON, saves what it downloads, and keeps your decks in `.data/decks.json`. It only listens on this computer; Tailscale forwards to it |
+| `tests/` | Rules, whole games, the server, and the app in a real browser |
+
+`parse.ts`, `game.ts` and `ai.ts` in `src/engine/` are the front doors to the folders with the same names. Two more files there are worth knowing: `sim.ts` plays ahead to test options, and `teach.ts` holds the coach's words.
+
+### Good places to start
+
+- **What a card can be told to do:** `src/engine/types.ts` lists every effect.
+- **Teaching the game a new sentence:** add a line to the matching file in `src/engine/parse/clauses/`. Each line is a pattern and the effect it means. If it needs a new effect, add that to `types.ts` and to the table in `src/engine/game/effects.ts`.
+- **Changing how the computer plays:** `src/engine/ai/`.
+- **Changing the table:** `src/ui/table/Table.tsx` shows how the pieces fit together.
+
+### Commands
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Runs a version that reloads as you edit |
+| `npm test` | Runs the tests |
+| `npm run test:browser` | Builds the app and plays it in your installed Chrome. Set `CHROME_PATH` if Chrome is somewhere unusual |
+| `npm run test:coverage` | Shows what the tests cover |
+| `npm run lint` | Looks for mistakes and untidy formatting |
+| `npm run format` | Fixes the formatting |
+
+`tests/current-rules.test.ts` names the official rule behind each test, and `tests/legal.test.ts` plays whole games checking that everything the computer or the coach suggests is legal.
 
 ## Credits
 

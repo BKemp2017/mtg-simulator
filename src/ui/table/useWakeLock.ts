@@ -1,3 +1,4 @@
+// Keeps the phone's screen from turning off during a game.
 import { useEffect } from 'react';
 
 /** Keeps a phone's screen on. The lock is lost whenever the app is hidden, so ask again on return. */

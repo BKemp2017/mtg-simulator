@@ -1,3 +1,4 @@
+// The window at the end of a game.
 import type { Game } from '../../engine/types.ts';
 import { useTable } from './TableContext.ts';
 import { ME } from './useGame.ts';

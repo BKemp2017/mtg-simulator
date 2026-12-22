@@ -18,10 +18,9 @@ import {
 } from '../src/engine/game.ts';
 import { autoAct } from '../src/engine/ai.ts';
 import { TOKEN_TEXT } from '../src/engine/parse.ts';
-import { faceOf, statsOf } from '../src/engine/state.ts';
+import { statsOf } from '../src/engine/state.ts';
 import { planMana } from '../src/engine/mana.ts';
 import { simulate, smartAct } from '../src/engine/sim.ts';
-import type { Game } from '../src/engine/types.ts';
 import {
   bear,
   card,

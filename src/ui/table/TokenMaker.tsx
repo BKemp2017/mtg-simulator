@@ -1,3 +1,4 @@
+// The window for making any token by hand.
 import { useState } from 'react';
 import type { TokenSpec } from '../../engine/types.ts';
 import { COLOR_NAMES, TOKEN_PRESETS } from './tokens.ts';

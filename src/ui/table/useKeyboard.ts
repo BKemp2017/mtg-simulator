@@ -1,3 +1,4 @@
+// Keyboard shortcuts for the table.
 import { useEffect, useRef } from 'react';
 
 interface Shortcuts {

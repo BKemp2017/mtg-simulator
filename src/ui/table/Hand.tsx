@@ -1,3 +1,4 @@
+// The cards in your hand.
 import type { CSSProperties } from 'react';
 import { nameOf } from '../../engine/state.ts';
 import type { Player } from '../../engine/types.ts';

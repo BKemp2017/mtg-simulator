@@ -1,3 +1,4 @@
+// Asks how big X should be.
 import { useState } from 'react';
 
 interface XPickerProps {

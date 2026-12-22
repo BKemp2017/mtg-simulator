@@ -1,3 +1,4 @@
+// Swaps one effect in a list for several others.
 import type { Effect, StackItem, Target } from '../../types.ts';
 
 /** Replaces the effect at `index` with others, keeping the list of targets lined up. */

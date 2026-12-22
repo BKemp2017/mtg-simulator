@@ -1,3 +1,4 @@
+// The parts that the card menu and the player menu share.
 import type { ReactNode } from 'react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { HandChange } from '../../engine/game.ts';

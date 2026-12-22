@@ -1,3 +1,4 @@
+// The window for pasting or editing a deck list.
 import type { ChangeEvent, FormEvent } from 'react';
 import { useRef, useState } from 'react';
 import type { SavedDeck } from '../decks.ts';

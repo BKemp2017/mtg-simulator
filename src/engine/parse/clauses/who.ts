@@ -1,3 +1,4 @@
+// Works out who a sentence is about: you, a target player, each opponent and so on.
 import type { Who } from '../../types.ts';
 
 /** The words a clause can start with to say who does something. */

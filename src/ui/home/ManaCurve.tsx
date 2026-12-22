@@ -1,3 +1,4 @@
+// The small bar chart next to your commander.
 import { getDef } from '../../engine/cards.ts';
 import type { Deck } from '../../engine/deck.ts';
 

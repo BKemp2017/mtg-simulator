@@ -1,3 +1,4 @@
+// The list of everything that has happened in this game.
 import type { ReactNode } from 'react';
 import { useEffect, useRef } from 'react';
 import type { Game, LogLine } from '../../engine/types.ts';

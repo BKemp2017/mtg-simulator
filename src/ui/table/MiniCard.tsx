@@ -1,3 +1,4 @@
+// A tiny card picture for the middle bar and questions.
 import { CardImage } from '../Card.tsx';
 import { useTable } from './TableContext.ts';
 

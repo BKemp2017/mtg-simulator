@@ -1,3 +1,4 @@
+// The window for searching official Commander precons.
 import { useEffect, useState } from 'react';
 import type { Precon } from '../cardServer.ts';
 import { fetchPrecons } from '../cardServer.ts';

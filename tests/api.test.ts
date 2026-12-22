@@ -4,7 +4,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { expect, it } from 'vitest';
 // @ts-expect-error plain JS module
-import { createApi, okHost } from '../server/api.mjs';
+import { createApi, isAllowedHost } from '../server/api.mjs';
 
 type H = (a: unknown, b: unknown) => Promise<boolean>;
 async function call(h: H, method: string, url: string, body?: unknown) {
@@ -29,9 +29,9 @@ async function call(h: H, method: string, url: string, body?: unknown) {
 
 it('answers this computer and Tailscale names only', () => {
   for (const h of ['localhost:5180', '127.0.0.1', 'serval.tail1234.ts.net:8445'])
-    expect(okHost(h)).toBe(true);
+    expect(isAllowedHost(h)).toBe(true);
   for (const h of ['evil.example', 'x.ts.net.evil.example', '', undefined, 'localhost.evil.example'])
-    expect(okHost(h)).toBe(false);
+    expect(isAllowedHost(h)).toBe(false);
 });
 it('shares decks between devices, even when both save at once', async () => {
   const h: H = createApi(await mkdtemp(path.join(tmpdir(), 'mtg-')));

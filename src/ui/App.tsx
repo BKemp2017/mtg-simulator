@@ -1,3 +1,4 @@
+// Switches between the title screen, the setup screen and the game.
 import { useState } from 'react';
 import type { Game } from '../engine/types.ts';
 import { Home } from './home/Home.tsx';

@@ -1,3 +1,4 @@
+// The left side of the setup screen: every deck you can pick.
 import type { SavedDeck } from '../decks.ts';
 
 interface DeckListProps {

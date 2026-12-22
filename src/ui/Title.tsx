@@ -1,3 +1,4 @@
+// The main menu.
 import { useEffect, useState } from 'react';
 import { syncDecks } from './decks.ts';
 import { savedGame } from './resume.ts';

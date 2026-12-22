@@ -12,18 +12,13 @@ const USED =
     /\s+/,
   );
 const [file, date] = process.argv.slice(2);
-const out = new URL('../src/data/rules.json', import.meta.url);
-const now = JSON.parse(readFileSync(out, 'utf8'));
-const all = fingerprints(readFileSync(file));
-const used = {};
-const missing = [];
-for (const n of USED)
-  if (all.byNumber[n]) used[n] = all.byNumber[n].hash;
-  else missing.push(n);
-now.checkedAgainst = date;
-now.used = used;
-writeFileSync(out, `${JSON.stringify(now, null, 1)}\n`);
-console.log(
-  `${Object.keys(used).length} rules recorded.`,
-  missing.length ? `Not found: ${missing.join(', ')}` : '',
-);
+const output = new URL('../src/data/rules.json', import.meta.url);
+const rules = JSON.parse(readFileSync(output, 'utf8'));
+const { byNumber } = fingerprints(readFileSync(file));
+const found = USED.filter((rule) => byNumber[rule]);
+const missing = USED.filter((rule) => !byNumber[rule]);
+
+rules.checkedAgainst = date;
+rules.used = Object.fromEntries(found.map((rule) => [rule, byNumber[rule].hash]));
+writeFileSync(output, `${JSON.stringify(rules, null, 1)}\n`);
+console.log(`${found.length} rules recorded.`, missing.length ? `Not found: ${missing.join(', ')}` : '');

@@ -1,3 +1,4 @@
+// Card pictures and mana symbols.
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { getDef } from '../engine/cards.ts';
 import type { CardDef, Face } from '../engine/types.ts';

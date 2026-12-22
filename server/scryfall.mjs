@@ -32,8 +32,7 @@ export function createScryfall({
   const callApi = createQueue({ fetchFn, gap });
 
   // ---- What's on disk ----
-  const cardFile = (key) =>
-    path.join(dir, 'cards', `${createHash('sha1').update(key).digest('hex')}.json`);
+  const cardFile = (key) => path.join(dir, 'cards', `${createHash('sha1').update(key).digest('hex')}.json`);
   const imageLinksFile = (id) => path.join(dir, 'ids', `${id}.json`);
 
   /** Null if it was never saved, or is too old. */
@@ -209,8 +208,7 @@ export function createScryfall({
     const param = (name) => searchParams.get(name) ?? '';
     try {
       if (page === '/api/cards' && req.method === 'POST') return await answerCards(req, res);
-      if (page === '/api/printings')
-        return sendJson(res, 200, { cards: await getPrintings(param('name')) });
+      if (page === '/api/printings') return sendJson(res, 200, { cards: await getPrintings(param('name')) });
       if (page === '/api/token') {
         const card = await getToken({
           name: param('name'),
@@ -221,10 +219,8 @@ export function createScryfall({
         });
         return sendJson(res, 200, { card });
       }
-      if (page === '/img/back.jpg')
-        return sendImage(res, await getCardBack(), 'public, max-age=2592000');
-      const [, size, id, side] =
-        page.match(/^\/img\/(normal|large|art)\/([^/]+)-(front|back)\.jpg$/) ?? [];
+      if (page === '/img/back.jpg') return sendImage(res, await getCardBack(), 'public, max-age=2592000');
+      const [, size, id, side] = page.match(/^\/img\/(normal|large|art)\/([^/]+)-(front|back)\.jpg$/) ?? [];
       if (size) {
         const image = UUID.test(id) ? await getCardImage(id, side, size) : null;
         return sendImage(res, image, 'public, max-age=31536000, immutable');

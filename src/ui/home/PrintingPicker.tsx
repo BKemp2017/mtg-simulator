@@ -1,3 +1,4 @@
+// The window for choosing different art for a card.
 import { useEffect, useState } from 'react';
 import { define } from '../../engine/cards.ts';
 import type { RawCard } from '../../engine/types.ts';

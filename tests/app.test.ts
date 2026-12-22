@@ -85,7 +85,7 @@ describe('rules watcher', () => {
       ...Array.from({ length: 1100 }, (_, i) => `800.${i + 1} Filler number word${i} here.`),
     ].join('\r\n');
   const f = fingerprints(Buffer.from(doc('loses the game')));
-  const data = {
+  const oldRules = {
     checkedAgainst: '2026-11-06',
     used: { '704.5a': f.byNumber['704.5a'].hash },
     commander: { date: '2026-12-14' },
@@ -101,7 +101,7 @@ describe('rules watcher', () => {
     };
     const h = createRules({
       dir: dir ?? (await mkdtemp(path.join(tmpdir(), 'r-'))),
-      data,
+      rules: oldRules,
       fetchFn: fetchFn as never,
       now,
     });

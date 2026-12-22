@@ -1,3 +1,4 @@
+// Decides whether to use the phone layout.
 import { useSyncExternalStore } from 'react';
 
 // Touch screens that are small in either direction. A computer, even with a small window, never matches.

@@ -1,3 +1,4 @@
+// The window used for anything that opens over the page.
 import type { ReactNode } from 'react';
 
 interface DialogProps {
