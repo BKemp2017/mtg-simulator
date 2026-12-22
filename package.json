@@ -11,6 +11,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "start": "npm run build && node server/index.mjs",
+    "service": "bash scripts/install-service.sh",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

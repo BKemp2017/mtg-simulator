@@ -4,7 +4,7 @@ import { define, getDef } from '../engine/cards.ts';
 import type { Deck, Entry } from '../engine/deck.ts';
 import { guessCommander, parseList } from '../engine/deck.ts';
 
-export interface SavedDeck { id: string; name: string; text: string; commanders?: string[]; art?: Record<string, RawCard>; builtin?: boolean }
+export interface SavedDeck { id: string; name: string; text: string; commanders?: string[]; art?: Record<string, RawCard>; builtin?: boolean; precon?: string }
 
 export async function fetchCards(entries: Pick<Entry, 'name' | 'set' | 'num'>[]): Promise<{ cards: (RawCard | null)[]; offline: boolean }> {
   const r = await fetch('/api/cards', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ entries }) }); if (!r.ok) throw new Error('The card server did not answer.'); return r.json();
@@ -20,6 +20,32 @@ export async function loadDeck(s: SavedDeck): Promise<Deck & { offline: boolean 
 }
 
 const KEY = 'commander-trainer.decks.v1';
+const SYNCED = 'commander-trainer.decks-synced';
+const send = async (method: string, id: string, d?: SavedDeck) => { const r = await fetch(`/api/decks/${id}`, { method, headers: { 'Content-Type': 'application/json' }, body: d && JSON.stringify(d) }); if (!r.ok) throw new Error('save failed'); };
+/** The list kept by the server is the real one, so every device sees the same decks. This browser's copy is for when it can't be reached. */
+export async function syncDecks(): Promise<SavedDeck[]> {
+  const get = async () => { const r = await fetch('/api/decks'); if (!r.ok) throw new Error('offline'); return (await r.json()).decks as SavedDeck[]; };
+  let list = await get(); let synced = false; try { synced = localStorage.getItem(SYNCED) === '1'; } catch { /* private window */ }
+  if (!synced) { for (const d of savedDecks()) if (!list.some((x) => x.id === d.id)) await send('PUT', d.id, d); list = await get(); mark(true); }
+  storeDecks(list); return list;
+}
+const mark = (ok: boolean) => { try { if (ok) localStorage.setItem(SYNCED, '1'); else localStorage.removeItem(SYNCED); } catch { /* private window */ } };
+export const pushDeck = (d: SavedDeck) => send('PUT', d.id, d).catch(() => mark(false));
+export const dropDeck = (id: string) => send('DELETE', id).catch(() => {});
+
+export interface Precon { file: string; name: string; code: string; date: string }
+export async function fetchPrecons(): Promise<Precon[]> { const r = await fetch('/api/precons'); if (!r.ok) throw new Error('offline'); return (await r.json()).precons; }
+export async function fetchPrecon(file: string): Promise<SavedDeck> {
+  const r = await fetch(`/api/precon?file=${encodeURIComponent(file)}`); if (!r.ok) throw new Error('offline'); const d = await r.json();
+  return { id: `pre-${file.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 70)}`, name: `${d.name} (${d.date.slice(0, 4)})`, text: d.text, precon: file };
+}
+/** Precons the computer plays well: more of their cards run by themselves, and they won most of our test games. */
+export const GOOD: [name: string, code: string, about: string][] = [
+  ['Vampiric Bloodlust', 'C17', 'Edgar Markov: a fast vampire swarm'], ['Draconic Domination', 'C17', 'The Ur-Dragon: huge five-color dragons'], ['Sliver Swarm', 'CMM', 'Slivers that power each other up'], ['Wretched Ranks', 'FDC', 'Ghoulcaller Gisa: zombies'],
+  ['Draconic Destruction', 'SCD', 'Atarka: red and green dragons'], ['Animated Army', 'BLC', 'Bello: artifacts that come alive and attack'], ['Tramplesaurus Rex', 'FDC', 'Ghalta: giant dinosaurs'], ['Chaos Incarnate', 'SCD', 'Kardur: demons that force fights'],
+  ['First Flight', 'SCD', 'Isperia: flyers and control'], ["Urza's Iron Alliance", 'BRC', 'Urza: an artifact army'], ['Blood Rites', 'LCC', 'Clavileño: vampires and demons'], ['Eternal Might', 'DRC', 'Temmet: zombies'],
+];
+
 export function savedDecks(): SavedDeck[] { try { const v = JSON.parse(localStorage.getItem(KEY) ?? '[]'); return Array.isArray(v) ? v : []; } catch { return []; } }
 export function storeDecks(d: SavedDeck[]) { try { localStorage.setItem(KEY, JSON.stringify(d.filter((x) => !x.builtin))); } catch { /* private window: decks last until the tab closes */ } }
 

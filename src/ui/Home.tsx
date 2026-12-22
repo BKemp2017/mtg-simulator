@@ -8,7 +8,9 @@ import { HORDE, HORDE_CARDS, hordeDeck } from '../engine/horde.ts';
 import type { Difficulty } from '../engine/horde.ts';
 import { CardImage } from './Card.tsx';
 import type { SavedDeck } from './data.ts';
-import { fetchCards, fetchPrintings, loadDeck, savedDecks, storeDecks } from './data.ts';
+import { dropDeck, fetchCards, fetchPrecon, fetchPrecons, fetchPrintings, GOOD, loadDeck, pushDeck, savedDecks, storeDecks, syncDecks } from './data.ts';
+import type { Precon } from './data.ts';
+import { savedGame } from './resume.ts';
 import { COACHING, getCoaching, getPref, setPref } from './prefs.ts';
 import type { Coaching } from './prefs.ts';
 import kaalia from '../data/decks/kaalia.txt?raw';
@@ -19,6 +21,7 @@ import white from '../data/decks/white.txt?raw';
 const BUILTIN: SavedDeck[] = [{ id: 'kaalia', name: 'Kaalia, demons and dragons', text: kaalia, builtin: true }, { id: 'green', name: 'Goreclaw, big green creatures', text: green, builtin: true }, { id: 'red', name: 'Krenko, goblin swarm', text: red, builtin: true }, { id: 'white', name: 'Lyra, angels', text: white, builtin: true }];
 const FOES = ['green', 'red', 'white'];
 export interface Setup { mode: Mode; seats: SeatSpec[]; hordeSetup?: number; skill?: Skill }
+const getFoes = () => { try { return (localStorage.getItem('commander-trainer.foes') ?? '').split(','); } catch { return []; } };
 const MODES: { id: Mode; name: string; text: string }[] = [
   { id: 'goldfish', name: 'Goldfish', text: 'No opponent fights back. Learn your opening hands, mana and combos.' },
   { id: 'horde', name: 'Horde', text: 'A zombie army grows and attacks every turn. Survive until its deck runs out.' },
@@ -31,15 +34,19 @@ const LEVELS = {
 };
 const SECTIONS = ['Creature', 'Planeswalker', 'Instant', 'Sorcery', 'Artifact', 'Enchantment', 'Land'];
 
-export function Home({ onStart }: { onStart: (s: Setup) => void }) {
+export function Home({ onStart, onResume }: { onStart: (s: Setup) => void; onResume: () => void }) {
+  const [canResume] = useState(() => !!savedGame()); const [browse, setBrowse] = useState<number | 'mine' | null>(null);
   const [decks, setDecks] = useState<SavedDeck[]>(() => [...savedDecks(), ...BUILTIN]); const [sel, setSel] = useState(decks[0].id); const [deck, setDeck] = useState<(Deck & { offline: boolean }) | null>(null); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
-  const [editing, setEditing] = useState<SavedDeck | null>(null); const [mode, setMode] = useState<Mode>('goldfish'); const [foes, setFoes] = useState(FOES); const [diff, setDiff] = useState<Difficulty>(() => getPref('difficulty', ['easy', 'normal', 'hard'] as const, 'easy')); const [coach, setCoach] = useState<Coaching>(getCoaching); const [art, setArt] = useState<{ name: string; list: RawCard[] | null; err?: string } | null>(null); const run = useRef(0);
+  const [editing, setEditing] = useState<SavedDeck | null>(null); const [mode, setMode] = useState<Mode>('goldfish'); const [foes, setFoes0] = useState(() => { const v = getFoes(); return FOES.map((f, i) => v[i] || f); }); const setFoes = (f: string[]) => { setFoes0(f); setPref('foes', f.join(',')); }; const [diff, setDiff] = useState<Difficulty>(() => getPref('difficulty', ['easy', 'normal', 'hard'] as const, 'easy')); const [coach, setCoach] = useState<Coaching>(getCoaching); const [art, setArt] = useState<{ name: string; list: RawCard[] | null; err?: string } | null>(null); const run = useRef(0);
   const cur = decks.find((d) => d.id === sel) ?? decks[0];
   const load = async (s: SavedDeck) => { const n = ++run.current; setBusy(true); setErr(''); try { const d = await loadDeck(s); if (n === run.current) setDeck(d); } catch { if (n === run.current) { setDeck(null); setErr("Couldn't load the cards. Make sure the app was started with npm start, then try again."); } } finally { if (n === run.current) setBusy(false); } };
+  useEffect(() => { syncDecks().then((l) => setDecks([...l, ...BUILTIN])).catch(() => { /* keep this browser's copy */ }); }, []);
+  const foeAt = (i: number) => decks.find((d) => d.id === foes[i]) ?? BUILTIN.find((d) => d.id === FOES[i])!;
+  const takePrecon = (s: SavedDeck) => { const l = decks.some((d) => d.id === s.id) ? decks : [s, ...decks]; setDecks(l); storeDecks(l); void pushDeck(s); if (browse === 'mine') setSel(s.id); else if (browse !== null) setFoes(foes.map((f, k) => (k === browse ? s.id : f))); setBrowse(null); };
   useEffect(() => { void load(cur); /* reload when the pick changes */ }, [sel]);
-  const update = (s: SavedDeck) => { const l = decks.some((d) => d.id === s.id) ? decks.map((d) => (d.id === s.id ? s : d)) : [s, ...decks]; setDecks(l); storeDecks(l); void load(s); };
+  const update = (s: SavedDeck) => { const l = decks.some((d) => d.id === s.id) ? decks.map((d) => (d.id === s.id ? s : d)) : [s, ...decks]; setDecks(l); storeDecks(l); void pushDeck(s); void load(s); };
   /** Editing a starter deck saves your own copy of it. */
-  const own = (s: SavedDeck): SavedDeck => (s.builtin ? { ...s, id: crypto.randomUUID(), builtin: undefined, name: `${s.name} (mine)` } : s);
+  const own = (s: SavedDeck): SavedDeck => (s.builtin || s.precon ? { ...s, id: newId(), builtin: undefined, precon: undefined, name: `${s.name} (mine)` } : s);
   const change = (p: Partial<SavedDeck>) => { const s = { ...own(cur), ...p }; update(s); setSel(s.id); };
   const issues = useMemo(() => (deck ? checkDeck(deck) : []), [deck]); const auto = useMemo(() => (deck ? automation(deck) : null), [deck]);
   const total = deck ? deck.commanders.length + deck.rows.reduce((a, r) => a + r.n, 0) : 0;
@@ -50,7 +57,7 @@ export function Home({ onStart }: { onStart: (s: Setup) => void }) {
       const seats: SeatSpec[] = [{ name: 'You', seat: 'human', commanders: deck.commanders, cards: deckCards(deck) }];
       if (mode === 'goldfish') seats.push({ name: 'Practice target', seat: 'dummy', commanders: [], cards: [] });
       if (mode === 'horde') { const { cards } = await fetchCards(HORDE_CARDS.map(([name]) => ({ name }))); seats.push({ name: 'The horde', seat: 'horde', commanders: [], cards: hordeDeck(cards.filter((c): c is RawCard => !!c), diff) }); }
-      if (mode === 'duel' || mode === 'pod') for (const id of mode === 'duel' ? foes.slice(0, 1) : foes) { const s = decks.find((d) => d.id === id) ?? BUILTIN[1]; const d = await loadDeck(s); if (!d.commanders.length) throw new Error(`${s.name} has no commander.`); let name = getDef(d.commanders[0]).name.split(/[,/]/)[0].trim(); if (seats.some((x) => x.name === name)) name += ' 2'; while (seats.some((x) => x.name === name)) name = name.replace(/\d+$/, (n) => String(+n + 1)); seats.push({ name, seat: 'ai', commanders: d.commanders, cards: deckCards(d) }); }
+      if (mode === 'duel' || mode === 'pod') for (const i of mode === 'duel' ? [0] : [0, 1, 2]) { const s = foeAt(i); const d = await loadDeck(s); if (!d.commanders.length) throw new Error(`${s.name} has no commander.`); let name = getDef(d.commanders[0]).name.split(/[,/]/)[0].trim(); if (seats.some((x) => x.name === name)) name += ' 2'; while (seats.some((x) => x.name === name)) name = name.replace(/\d+$/, (n) => String(+n + 1)); seats.push({ name, seat: 'ai', commanders: d.commanders, cards: deckCards(d) }); }
       onStart({ mode, seats, skill: diff, hordeSetup: mode === 'horde' ? HORDE[diff].setup : 0 });
     } catch (e) { setErr(e instanceof Error && e.message.includes('commander') ? e.message : "Couldn't load the opponent's cards. Check your internet connection and try again."); setBusy(false); }
   };
@@ -62,17 +69,19 @@ export function Home({ onStart }: { onStart: (s: Setup) => void }) {
     <div className="home">
       <aside className="decks">
         <h1>Commander trainer</h1>
-        <button className="btn main" onClick={() => setEditing({ id: crypto.randomUUID(), name: '', text: '' })}>Add a deck</button>
+        <button className="btn main" onClick={() => setEditing({ id: newId(), name: '', text: '' })}>Add a deck</button>
+        <button className="btn" onClick={() => setBrowse('mine')}>Browse precons</button>
         <h2>Your decks</h2>
-        {decks.filter((d) => !d.builtin).map((d) => <DeckRow key={d.id} d={d} on={d.id === sel} pick={() => setSel(d.id)} />)}
-        {!decks.some((d) => !d.builtin) && <p className="dim">Paste a list to add your first one.</p>}
+        {decks.filter((d) => !d.builtin && !d.precon).map((d) => <DeckRow key={d.id} d={d} on={d.id === sel} pick={() => setSel(d.id)} />)}
+        {!decks.some((d) => !d.builtin && !d.precon) && <p className="dim">Paste a list to add your first one.</p>}
+        {decks.some((d) => d.precon) && <><h2>Precons</h2>{decks.filter((d) => d.precon).map((d) => <DeckRow key={d.id} d={d} on={d.id === sel} pick={() => setSel(d.id)} />)}</>}
         <h2>Starter decks</h2>
         {decks.filter((d) => d.builtin).map((d) => <DeckRow key={d.id} d={d} on={d.id === sel} pick={() => setSel(d.id)} />)}
       </aside>
 
       <main className="deckview">
         <header><div><h2 className="big">{cur.name}</h2><p className="dim">{deck ? `${total} cards` : busy ? 'Getting your cards…' : ''}{busy && deck ? ' · updating…' : ''}</p></div>
-          <div className="rowbtns"><button className="btn" onClick={() => setEditing({ ...own(cur) })}>Edit list</button>{!cur.builtin && <button className="btn quiet" onClick={() => { if (!confirm(`Delete “${cur.name}”?`)) return; const l = decks.filter((d) => d.id !== cur.id); setDecks(l); storeDecks(l); setSel(l[0].id); }}>Delete</button>}</div></header>
+          <div className="rowbtns"><button className="btn" onClick={() => setEditing({ ...own(cur) })}>Edit list</button>{!cur.builtin && <button className="btn quiet" onClick={() => { if (!confirm(`Delete “${cur.name}”?`)) return; const l = decks.filter((d) => d.id !== cur.id); setDecks(l); storeDecks(l); void dropDeck(cur.id); setSel(l[0].id); }}>Delete</button>}</div></header>
         {err && <p className="alert" role="alert">{err}</p>}
         {busy && !deck && <p className="dim">The first load downloads each card from Scryfall and saves it on this computer. After that it's instant.</p>}
         {deck && <>
@@ -89,19 +98,22 @@ export function Home({ onStart }: { onStart: (s: Setup) => void }) {
 
       <aside className="play">
         <h2>Play</h2>
+        {canResume && <button className="btn main" onClick={onResume}>Resume your last game</button>}
         <div role="radiogroup" aria-label="Game type">{MODES.map((m) => <button key={m.id} role="radio" aria-checked={mode === m.id} className={`mode ${mode === m.id ? 'on' : ''}`} onClick={() => setMode(m.id)}><b>{m.name}</b><span>{m.text}</span></button>)}</div>
         {mode !== 'goldfish' && <label className="field">Difficulty<select value={diff} onChange={(e) => { setDiff(e.target.value as Difficulty); setPref('difficulty', e.target.value); }}>{(['easy', 'normal', 'hard'] as const).map((d) => <option key={d} value={d}>{LEVELS[mode === 'horde' ? 'horde' : 'ai'][d]}</option>)}</select></label>}
         <label className="field">Coaching<select value={coach} onChange={(e) => { setCoach(e.target.value as Coaching); setPref('coaching', e.target.value); }}>{COACHING.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-        {(mode === 'duel' || mode === 'pod') && (mode === 'duel' ? [0] : [0, 1, 2]).map((i) => <label key={i} className="field">Opponent{mode === 'pod' ? ` ${i + 1}` : ''}<select value={foes[i]} onChange={(e) => setFoes(foes.map((f, k) => (k === i ? e.target.value : f)))}>{decks.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>)}
+        {(mode === 'duel' || mode === 'pod') && (mode === 'duel' ? [0] : [0, 1, 2]).map((i) => <div key={i} className="field"><label htmlFor={`foe${i}`}>Opponent{mode === 'pod' ? ` ${i + 1}` : ''}</label><div className="foe"><select id={`foe${i}`} value={foeAt(i).id} onChange={(e) => setFoes(foes.map((f, k) => (k === i ? e.target.value : f)))}>{decks.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select><button className="btn" onClick={() => setBrowse(i)} aria-label={`Choose a precon for opponent ${i + 1}`}>Precons</button></div></div>)}
         <button className="btn go" disabled={!ready} onClick={start}>{busy ? 'Loading…' : 'Start game'}</button>
         {deck && !ready && !busy && <p className="dim">{!deck.commanders.length ? 'Choose a commander first.' : 'Add at least 40 cards to play.'}</p>}
       </aside>
 
+      {browse !== null && <PreconPicker mine={browse === 'mine'} close={() => setBrowse(null)} take={takePrecon} />}
       {editing && <Editor d={editing} close={() => setEditing(null)} save={(s) => { update(s); setSel(s.id); setEditing(null); }} />}
       {art && <div className="modal" onClick={() => setArt(null)}><div className="sheet wide" role="dialog" aria-label={`Versions of ${art.name}`} onClick={(e) => e.stopPropagation()}><header><h2>{art.name}</h2><button className="btn quiet" onClick={() => setArt(null)}>Close</button></header>{!art.list ? <p className="dim">Finding every version…</p> : art.err || !art.list.length ? <p className="dim">{art.err ?? 'No other versions found.'}</p> : <div className="grid arts">{art.list.map((c) => { define(c); return <button key={c.id} className="cardbtn" onClick={() => { change({ art: { ...cur.art, [art.name]: c } }); setArt(null); }}><CardImage def={c.id} /><small>{c.set?.toUpperCase()} · {c.artist}</small></button>; })}</div>}</div></div>}
     </div>
   );
 }
+const newId = () => crypto.randomUUID?.() ?? `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 const DeckRow = ({ d, on, pick }: { d: SavedDeck; on: boolean; pick: () => void }) => <button className={`deckrow ${on ? 'on' : ''}`} aria-pressed={on} onClick={pick}>{d.name}</button>;
 function Curve({ deck }: { deck: Deck }) {
   const c = [0, 0, 0, 0, 0, 0, 0, 0]; let lands = 0; for (const r of deck.rows) { const d = getDef(r.def); if (d.faces[0].types.includes('Land')) lands += r.n; else c[Math.min(7, Math.floor(d.mv))] += r.n; } const m = Math.max(1, ...c);
@@ -115,4 +127,19 @@ function Editor({ d, save, close }: { d: SavedDeck; save: (s: SavedDeck) => void
     <p className="dim">Paste the same text you'd use in TCGplayer Mass Entry, or an export from Moxfield. Put your commander first.</p>
     <div className="rowbtns"><button className="btn main" disabled={!text.trim()}>Save deck</button><button type="button" className="btn" onClick={() => file.current?.click()}>Open a file</button><button type="button" className="btn quiet" onClick={close}>Cancel</button></div>
     <input ref={file} type="file" accept=".txt,.csv,.dek,text/plain" hidden onChange={async (e) => { const f = e.target.files?.[0]; if (f) { setText(await f.text()); if (!name) setName(f.name.replace(/\.\w+$/, '')); } }} /></form></div>;
+}
+
+function PreconPicker({ mine, take, close }: { mine: boolean; take: (d: SavedDeck) => void; close: () => void }) {
+  const [list, setList] = useState<Precon[] | null>(null); const [err, setErr] = useState(''); const [find, setFind] = useState(''); const [busy, setBusy] = useState('');
+  const get = () => { setErr(''); fetchPrecons().then(setList).catch(() => setErr("Couldn't get the precon lists. Check your internet connection and try again.")); }; useEffect(get, []);
+  const choose = async (p: Precon) => { setBusy(p.file); setErr(''); try { take(await fetchPrecon(p.file)); } catch { setBusy(''); setErr(`Couldn't get ${p.name}. Try again.`); } };
+  const good = list ? GOOD.flatMap(([n, c, about]) => { const p = list.find((x) => x.name.toLowerCase() === n.toLowerCase() && x.code.toUpperCase() === c); return p ? [{ p, about }] : []; }) : [];
+  const words = find.toLowerCase().split(/\s+/).filter(Boolean); const hits = (list ?? []).filter((p) => words.every((w) => `${p.name} ${p.code} ${p.date}`.toLowerCase().includes(w)));
+  const Item = ({ p, about }: { p: Precon; about?: string }) => <button className="precon" disabled={!!busy} onClick={() => void choose(p)}><b>{p.name}</b><span>{busy === p.file ? 'Getting the deck…' : about ?? `${p.date.slice(0, 4)}, ${p.code}`}</span></button>;
+  return <div className="modal" onClick={close}><div className="sheet wide" role="dialog" aria-label="Precons" onClick={(e) => e.stopPropagation()}>
+    <header><div><h2>{mine ? 'Play a precon' : 'Choose an opponent'}</h2><p className="dim">Every official Commander precon, newest first.</p></div><button className="btn quiet" onClick={close}>Close</button></header>
+    {err && <p className="alert" role="alert">{err} <button className="btn" onClick={get}>Try again</button></p>}{!list && !err && <p className="dim">Getting the list…</p>}
+    {list && <><div className="rowbtns find"><input type="search" aria-label="Search precons" placeholder="Search by name, set code or year" value={find} onChange={(e) => setFind(e.target.value)} /><button className="btn" disabled={!!busy || !list.length} onClick={() => { const from = good.length ? good.map((x) => x.p) : list; void choose(from[Math.floor(Math.random() * from.length)]); }}>Surprise me</button></div>
+      <div className="precons">{!find && good.length > 0 && <><h3>Computer plays these well</h3><div className="pgrid">{good.map((x) => <Item key={x.p.file} {...x} />)}</div><h3>All {list.length} precons</h3></>}<div className="pgrid">{hits.map((p) => <Item key={p.file} p={p} />)}</div>{!hits.length && <p className="dim">No precon matches that.</p>}</div></>}
+  </div></div>;
 }

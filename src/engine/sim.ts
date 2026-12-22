@@ -52,11 +52,11 @@ export function* simulate(g0: Game, me: number, o: { turns?: number; top?: numbe
 }
 
 /** Hard opponents test their options before choosing, using only what they could really know. */
-export function smartAct(g: Game): boolean {
-  const w = waiting(g); if (!w) return false;
-  if (g.skill !== 'hard' || g.players[w.player].seat !== 'ai' || w.kind === 'prompt') return autoAct(g);
+export function smartPick(g: Game): Action | null {
+  const w = waiting(g); if (!w || !needsThought(g)) return null;
   let last: SimResult | undefined; for (const r of simulate(g, w.player, { turns: 1, top: 4, games: 8, seed: g.rng })) last = r;
   // Follow the usual plan unless the test clearly prefers something else.
-  if (!last || last.close || last.rows.length < 2) return autoAct(g);
-  return doAction(g, w.player, last.rows[0].action).ok || autoAct(g);
+  return !last || last.close || last.rows.length < 2 ? null : last.rows[0].action;
 }
+export const needsThought = (g: Game) => { const w = waiting(g); return !!w && g.skill === 'hard' && g.players[w.player].seat === 'ai' && w.kind !== 'prompt'; };
+export function smartAct(g: Game, picked = smartPick(g)): boolean { const w = waiting(g); if (!w) return false; return (!!picked && doAction(g, w.player, picked).ok) || autoAct(g); }

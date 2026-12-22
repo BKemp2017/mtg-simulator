@@ -1,5 +1,6 @@
 node_modules/
 dist/
 .card-cache/
+.data/
 *.log
 .DS_Store

@@ -21,6 +21,33 @@ Then open <http://localhost:5180>. Set `PORT` to use a different port.
 
 The first time you load a deck, its cards are downloaded from Scryfall into `.card-cache/`. After that, those cards also work offline.
 
+### Keep it running in the background
+
+On Linux with systemd, this builds the game, runs it all the time and starts it again after a reboot:
+
+```sh
+npm run service
+```
+
+Run it again after `git pull` to update. To remove it: `systemctl --user disable --now commander-trainer`.
+
+## Play on your phone
+
+The game has a phone layout with touch controls. It never changes how the game looks on a computer. The game keeps running on your computer, and [Tailscale](https://tailscale.com) gives your phone a private way to reach it.
+
+1. Set up the background service above, so the game is always there.
+2. On the computer, give it a private address. Run `tailscale serve status` first and pick a port that isn't listed, such as 8445:
+
+   ```sh
+   sudo tailscale serve --bg --https=8445 5180
+   ```
+
+3. With Tailscale connected on your phone, open the address it prints in Chrome, then choose **Add to Home screen** from the menu.
+
+Only devices on your Tailscale network can open it. Anyone on that network can also see and change your saved decks, because there is no login. Decks are shared between devices. A game in progress stays on the device where you started it, and you can resume it there.
+
+On the phone: tap a card to see it large with everything you can do. Hold a card to look closer when choosing. **Hint** and **Log** slide in from the side.
+
 ## Add your deck
 
 Choose **Add a deck** and paste a list, with your commander first. These all work:
@@ -42,7 +69,11 @@ That covers TCGplayer Mass Entry and exports from Moxfield, Archidekt and Arena.
 | Goldfish | Opening hands, mana, and what your deck does when nobody stops you |
 | Horde | Blocking, board wipes and racing. Damage you deal removes cards from the horde's deck |
 | One opponent | Combat and removal against a computer deck |
-| Four-player table | Threat assessment. Your saved decks can be the opponents |
+| Four-player table | Threat assessment. Choose each opponent's deck |
+
+### Choose who you play against
+
+Next to each opponent, pick any saved or starter deck, or press **Precons** to search every official Commander precon. The first group in that list is the decks the computer plays best. **Surprise me** picks one for you, and **Browse precons** on the left lets you play one yourself.
 
 ## Difficulty and coaching
 
@@ -89,12 +120,12 @@ Simplified for now:
 - `src/engine/` is the rules engine. It has no UI code, and a game is plain data, which is what makes undo and look-ahead possible.
   - `parse.ts` turns card text into effects, `game.ts` is the referee, `ai.ts` makes decisions, `sim.ts` plays ahead, `teach.ts` holds the coach's words.
 - `src/ui/` is the React app.
-- `server/` is a small local server that fetches from Scryfall within its rate limits and caches everything. It only listens on this computer.
+- `server/` is a small local server that fetches from Scryfall within its rate limits and caches everything. It gets precon lists from MTGJSON and keeps your decks in `.data/decks.json`. It only listens on this computer; Tailscale forwards to it.
 
 `npm run dev` starts a live-reloading version and `npm test` runs the tests.
 
 ## Credits
 
-Card data and images come from [Scryfall](https://scryfall.com). No card images are stored in this repository.
+Card data and images come from [Scryfall](https://scryfall.com). Precon lists come from [MTGJSON](https://mtgjson.com). No card images are stored in this repository.
 
 This is unofficial Fan Content permitted under the Wizards of the Coast Fan Content Policy. It is not approved or endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC.
