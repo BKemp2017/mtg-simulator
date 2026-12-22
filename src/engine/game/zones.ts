@@ -21,11 +21,9 @@ const zoneList = (game: Game, card: Card): number[] | null =>
     : game.players[card.zone === 'battlefield' ? card.controller : card.owner][card.zone];
 
 export function leaveZone(game: Game, card: Card) {
-  const l = zoneList(game, card);
-  if (l) {
-    const i = l.indexOf(card.id);
-    if (i >= 0) l.splice(i, 1);
-  }
+  const list = zoneList(game, card);
+  const index = list?.indexOf(card.id) ?? -1;
+  if (index >= 0) list!.splice(index, 1);
 }
 
 /** Everything a permanent forgets when it changes zones. */
@@ -78,86 +76,93 @@ export function takeTopCard(game: Game, player: Player): number | null {
   return id;
 }
 
-export function move(
-  game: Game,
-  id: number,
-  to: Zone,
-  o: { tapped?: boolean; controller?: number; bottom?: boolean; face?: number; keep?: boolean } = {},
-) {
+interface MoveOptions {
+  tapped?: boolean;
+  controller?: number;
+  face?: number;
+  /** For the library: the bottom instead of the top. */
+  bottom?: boolean;
+}
+
+export function move(game: Game, id: number, to: Zone, options: MoveOptions = {}) {
   const card = game.cards[id];
   if (!card || card.zone === 'gone') return;
-  const was = card.zone;
+  const from = card.zone;
+  const wasInPlay = from === 'battlefield';
   game.version++;
-  if (was === 'battlefield' && to === 'graveyard' && card.counters.finality > 0) to = 'exile'; // 122.1h
+  if (wasInPlay && to === 'graveyard' && card.counters.finality > 0) to = 'exile'; // 122.1h
   leaveZone(game, card);
-  if (was === 'battlefield')
-    for (const other of permanents(game))
-      if (other.attached === id) {
-        other.attached = null;
-        other.lostHost = true;
-      }
+  if (wasInPlay) detachFrom(game, id);
   if (card.token && to !== 'battlefield') {
-    card.zone = 'gone';
+    card.zone = 'gone'; // 704.5d: tokens only exist on the battlefield
     return;
   }
   reset(card);
   card.zone = to;
-  if (
-    card.commander &&
-    game.phase !== 'setup' &&
-    ['graveyard', 'exile', 'hand', 'library'].includes(to) &&
-    !(was === 'library' && to === 'hand')
-  )
+  const isDraw = from === 'library' && to === 'hand';
+  if (card.commander && game.phase !== 'setup' && isCommanderChoice(to) && !isDraw)
     card.askCommandZone = true;
-  if (to !== 'battlefield' && to !== 'stack') {
-    card.face = 0;
-    card.controller = card.owner;
-  }
+  if (to === 'battlefield') return enterBattlefield(game, card, options);
   if (to === 'stack' || to === 'gone') return;
-  if (to === 'battlefield') {
-    card.controller = o.controller ?? card.controller;
-    if (o.face !== undefined) card.face = o.face;
-    game.players[card.controller].battlefield.push(id);
-    game.version++;
-    const e = faceOf(card).script.enters;
-    let tapped = !!o.tapped;
-    if (e.tapped) {
-      const u = e.unless;
-      let ok = false;
-      if (u === 'twoOpponents') ok = opponents(game, card.controller).length >= 2;
-      else if (u) {
-        const n =
-          countMatching(game, u.count, card.controller) -
-          (matches(game, card, u.count, card.controller) ? 1 : 0);
-        ok = (u.min === undefined || n >= u.min) && (u.max === undefined || n <= u.max);
-      }
-      if (!ok) tapped = true;
+  card.face = 0;
+  card.controller = card.owner;
+  const list = game.players[card.owner][to];
+  if (options.bottom) list.unshift(id);
+  else list.push(id);
+}
+
+/** 903.9: from these zones, the owner may put their commander in the command zone instead. */
+const isCommanderChoice = (zone: Zone) => ['graveyard', 'exile', 'hand', 'library'].includes(zone);
+
+/** Equipment falls off when its creature leaves. Auras are cleaned up by the state checks. */
+function detachFrom(game: Game, id: number) {
+  for (const card of permanents(game))
+    if (card.attached === id) {
+      card.attached = null;
+      card.lostHost = true;
     }
-    if (e.shock && !tapped) {
-      tapped = true;
-      card.shockLife = e.shock;
-    }
-    card.tapped = tapped;
-    const face = faceOf(card);
-    if (face.loyalty) card.counters.loyalty = face.loyalty;
-    if (e.counters)
-      card.counters[e.counters.kind] =
-        (card.counters[e.counters.kind] ?? 0) + amountOf(game, e.counters.amount, card.controller, card);
-    game.version++;
-    fireTriggers(game, 'enters', { card });
-  } else {
-    const l = game.players[card.owner][to as 'hand'];
-    if (o.bottom) l.unshift(id);
-    else l.push(id);
+}
+
+function enterBattlefield(game: Game, card: Card, options: MoveOptions) {
+  card.controller = options.controller ?? card.controller;
+  if (options.face !== undefined) card.face = options.face;
+  game.players[card.controller].battlefield.push(card.id);
+  game.version++;
+  const { loyalty, script } = faceOf(card);
+  const { shock, counters } = script.enters;
+  card.tapped = !!options.tapped || entersTapped(game, card);
+  if (shock && !card.tapped) {
+    // Tapped for now. The state checks ask whether to pay life for it.
+    card.tapped = true;
+    card.shockLife = shock;
   }
+  if (loyalty) card.counters.loyalty = loyalty;
+  if (counters)
+    card.counters[counters.kind] =
+      (card.counters[counters.kind] ?? 0) + amountOf(game, counters.amount, card.controller, card);
+  game.version++;
+  fireTriggers(game, 'enters', { card });
+}
+
+/** "Enters tapped", and "enters tapped unless you control two or more other lands". */
+function entersTapped(game: Game, card: Card): boolean {
+  const { tapped, unless } = faceOf(card).script.enters;
+  if (!tapped) return false;
+  if (!unless) return true;
+  if (unless === 'twoOpponents') return opponents(game, card.controller).length < 2;
+  const itself = matches(game, card, unless.count, card.controller) ? 1 : 0;
+  const others = countMatching(game, unless.count, card.controller) - itself;
+  const enough = unless.min === undefined || others >= unless.min;
+  const fewEnough = unless.max === undefined || others <= unless.max;
+  return !(enough && fewEnough);
 }
 
 /** Creatures dying together all see each other die. */
 export function putInGraveyard(game: Game, ids: number[], verb = 'dies') {
-  const cards = ids.map((i) => game.cards[i]).filter((card) => card && card.zone === 'battlefield');
-  const l = cards.map((card) => lastKnownOf(game, card));
+  const cards = ids.map((id) => game.cards[id]).filter((card) => card && card.zone === 'battlefield');
+  const lastKnown = cards.map((card) => lastKnownOf(game, card));
   cards.forEach((card, i) => {
-    fireTriggers(game, 'dies', { card, lastKnown: l[i] });
+    fireTriggers(game, 'dies', { card, lastKnown: lastKnown[i] });
   });
   for (const playerId of new Set(cards.map((card) => card.controller))) {
     const group = cards.filter((card) => card.controller === playerId);
@@ -178,42 +183,44 @@ export function createToken(
   playerId: number,
   spec: TokenSpec,
   tapped = false,
-  att: Target | null = null,
+  attacking: Target | null = null,
 ) {
   const card = createCard(game, defineToken(spec).id, playerId, 'gone');
   card.zone = 'stack';
   move(game, card.id, 'battlefield', { controller: playerId, tapped });
-  if (att) card.attacking = att;
+  if (attacking) card.attacking = attacking;
   return card;
 }
 
-export function drawCards(game: Game, playerId: number, k: number) {
+export function drawCards(game: Game, playerId: number, count: number) {
   const player = game.players[playerId];
-  let got = 0;
-  for (let j = 0; j < k; j++) {
+  let drawn = 0;
+  for (let i = 0; i < count; i++) {
     const id = takeTopCard(game, player);
     if (id === null) {
       player.drewFromEmpty = true;
       break;
     }
     player.hand.push(id);
-    got++;
+    drawn++;
     fireTriggers(game, 'draws', { player: playerId });
   }
   game.version++;
-  if (got) say(game, playerId, `draws ${got === 1 ? 'a card' : `${got} cards`}.`);
+  if (drawn) say(game, playerId, `draws ${drawn === 1 ? 'a card' : `${drawn} cards`}.`);
 }
 
-export function mill(game: Game, player: Player, k: number) {
-  let m = 0;
-  for (let j = 0; j < k && player.library.length; j++, m++) {
+export function mill(game: Game, player: Player, count: number) {
+  let milled = 0;
+  while (milled < count && player.library.length) {
     const id = player.library.at(-1)!;
+    // The horde's library holds tokens, which can't go to a graveyard.
     if (game.cards[id].token) {
       player.library.pop();
       game.cards[id].zone = 'gone';
     } else move(game, id, 'graveyard');
+    milled++;
   }
-  if (m) say(game, player.id, `mills ${m} card${m > 1 ? 's' : ''}.`);
+  if (milled) say(game, player.id, `mills ${milled} card${milled > 1 ? 's' : ''}.`);
 }
 
 export function discard(game: Game, playerId: number, id: number) {

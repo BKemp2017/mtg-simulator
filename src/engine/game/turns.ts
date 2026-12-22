@@ -15,33 +15,32 @@ import { combatDamage, endCombat } from './combat.ts';
 import { instantsReady } from './legality.ts';
 import { say } from './log.ts';
 import { ask } from './prompts.ts';
-import { freeMulligans } from './setup.ts';
+import { emptyPool, freeMulligans } from './setup.ts';
 import { asTargets } from './targets.ts';
 import { fireTriggers, stackItem } from './triggers.ts';
 import { drawCards, move } from './zones.ts';
 
-export function enterPhase(game: Game, ph: Phase) {
-  game.phase = ph;
+export function enterPhase(game: Game, phase: Phase) {
+  game.phase = phase;
   game.stage = 0;
   game.asked = [];
-  for (const player of game.players) {
-    player.manaPool.W =
-      player.manaPool.U =
-      player.manaPool.B =
-      player.manaPool.R =
-      player.manaPool.G =
-      player.manaPool.C =
-        0;
-  }
+  for (const player of game.players) player.manaPool = emptyPool(); // 106.4: unused mana is lost
 }
 
-export function offerWindow(game: Game, title: string, text: string, asked: number[], not: number): boolean {
+/** Lets you act if you hold an instant you can afford. Returns true if it stopped to ask. */
+export function offerWindow(
+  game: Game,
+  title: string,
+  text: string,
+  alreadyAsked: number[],
+  except?: number,
+): boolean {
   for (const player of game.players)
     if (
       player.seat === 'human' &&
       !player.lost &&
-      player.id !== not &&
-      !asked.includes(player.id) &&
+      player.id !== except &&
+      !alreadyAsked.includes(player.id) &&
       instantsReady(game, player.id)
     ) {
       ask(game, { player: player.id, kind: 'respond', title, text, min: 0, max: 0 });
@@ -50,25 +49,28 @@ export function offerWindow(game: Game, title: string, text: string, asked: numb
   return false;
 }
 
+function passTurn(game: Game) {
+  if (game.extraTurns > 0) {
+    game.extraTurns--;
+    return;
+  }
+  const nextFrom = (seat: number, skip: (player: Player) => boolean) => {
+    let next = seat;
+    do next = (next + 1) % game.players.length;
+    while (skip(game.players[next]));
+    return next;
+  };
+  const next = nextFrom(game.active, (player) => player.lost);
+  // The horde sits out its first few turns, so you get to set up.
+  if (game.players[next].seat === 'horde' && game.hordeSetup > 0) game.hordeSetup--;
+  else game.active = next;
+  if (game.players[game.active].seat === 'dummy')
+    game.active = nextFrom(game.active, (player) => player.lost || player.seat === 'dummy');
+}
+
 export function beginTurn(game: Game) {
   game.turn++;
-  if (game.turn > 1) {
-    if (game.extraTurns > 0) game.extraTurns--;
-    else {
-      let n = game.active;
-      do n = (n + 1) % game.players.length;
-      while (game.players[n].lost);
-      if (game.players[n].seat === 'horde' && game.hordeSetup > 0) {
-        game.hordeSetup--;
-      } else game.active = n;
-      if (game.players[game.active].seat === 'dummy') {
-        let k = game.active;
-        do k = (k + 1) % game.players.length;
-        while (game.players[k].lost || game.players[k].seat === 'dummy');
-        game.active = k;
-      }
-    }
-  }
+  if (game.turn > 1) passTurn(game);
   const player = game.players[game.active];
   enterPhase(game, 'untap');
   player.landsPlayed = 0;
@@ -86,207 +88,210 @@ export function beginTurn(game: Game) {
   game.version++;
 }
 
-function hordeMain(game: Game, player: Player) {
-  // Flip until a real card shows up. Tokens arrive together, then that card is cast.
-  let toks = 0;
-  while (player.library.length) {
-    const id = player.library.pop()!;
+/** The horde flips cards until a real one shows up. Tokens arrive together, then that card is cast. */
+function hordeMain(game: Game, horde: Player) {
+  let tokens = 0;
+  const announceTokens = () => {
+    if (tokens) say(game, horde.id, `${tokens} creature${tokens > 1 ? 's' : ''} join the horde.`);
+  };
+  while (horde.library.length) {
+    const id = horde.library.pop()!;
     const card = game.cards[id];
     card.zone = 'stack';
     if (card.token) {
-      move(game, id, 'battlefield', { controller: player.id });
-      toks++;
+      move(game, id, 'battlefield', { controller: horde.id });
+      tokens++;
       continue;
     }
     const face = faceOf(card);
-    if (toks) say(game, player.id, `${toks} creature${toks > 1 ? 's' : ''} join the horde.`);
-    say(game, player.id, `casts ${face.name}.`, id);
-    const spell = face.types.includes('Instant') || face.types.includes('Sorcery');
-    const item = stackItem(game, 'spell', card, spell ? face.script.spell : [], face.text);
-    game.stack.push(item);
+    announceTokens();
+    say(game, horde.id, `casts ${face.name}.`, id);
+    const isSpell = face.types.includes('Instant') || face.types.includes('Sorcery');
+    game.stack.push(stackItem(game, 'spell', card, isSpell ? face.script.spell : [], face.text));
     return;
   }
-  if (toks) say(game, player.id, `${toks} creature${toks > 1 ? 's' : ''} join the horde.`);
+  announceTokens();
 }
 
 /** One automatic step. Returns false when the active phase waits for a player. */
 export function advance(game: Game): boolean {
-  const player = game.players[game.active];
-  switch (game.phase) {
-    case 'setup': {
-      for (const rival of game.players)
-        if ((rival.seat === 'human' || rival.seat === 'ai') && !game.asked.includes(rival.id)) {
-          const lands = rival.hand.filter((id) => isType(game.cards[id], 'Land')).length;
-          ask(game, {
-            player: rival.id,
-            kind: 'mulligan',
-            title: 'Keep this hand?',
-            text: `${lands} land${lands === 1 ? '' : 's'} and ${7 - lands} spells.${rival.mulligans ? '' : freeMulligans(game) ? ' Your first mulligan is free.' : ' With only two players, every mulligan costs a card.'}`,
-            options: asTargets(rival.hand),
-            min: 0,
-            max: 0,
-          });
-          return true;
-        }
-      beginTurn(game);
+  return PHASES[game.phase](game, game.players[game.active]);
+}
+
+/** Humans and computer opponents draw, discard and mulligan. The horde and the dummy don't. */
+const hasHand = (player: Player) => player.seat === 'human' || player.seat === 'ai';
+
+const goTo = (game: Game, phase: Phase) => {
+  enterPhase(game, phase);
+  return true;
+};
+
+/** What each phase does by itself. Phases run in this order. */
+const PHASES: Record<Phase, (game: Game, player: Player) => boolean> = {
+  setup,
+  untap(game) {
+    enterPhase(game, 'upkeep');
+    fireTriggers(game, 'upkeep', { player: game.active });
+    return true;
+  },
+  upkeep(game, player) {
+    enterPhase(game, 'draw');
+    if (hasHand(player)) {
+      const skipsDraw = game.turn === 1 && game.mode === 'duel'; // 103.8a
+      if (!skipsDraw) drawCards(game, game.active, 1);
+      fireTriggers(game, 'draw', { player: game.active });
+    }
+    return true;
+  },
+  draw(game, player) {
+    enterPhase(game, 'main1');
+    fireTriggers(game, 'main', { player: game.active });
+    if (player.seat === 'horde') {
+      game.stage = 1;
+      hordeMain(game, player);
+    }
+    return true;
+  },
+  main1: (game, player) => player.seat === 'horde' && goTo(game, 'combat'),
+  combat(game) {
+    if (game.stage !== 0) return goTo(game, 'attackers');
+    game.stage = 1;
+    fireTriggers(game, 'combat', { player: game.active });
+    return true;
+  },
+  attackers: attackersStep,
+  blockers: (game) => game.blocksLeft.length === 0 && goTo(game, 'tricks'),
+  tricks: (game) =>
+    offerWindow(
+      game,
+      'Blocks are locked in',
+      'Combat tricks work best here: the other player can no longer change their blocks.',
+      game.asked,
+    ) || goTo(game, 'damage'),
+  damage(game) {
+    // Two steps, because first strike damage comes before regular damage.
+    if (game.stage < 2) {
+      combatDamage(game);
       return true;
     }
-    case 'untap':
-      enterPhase(game, 'upkeep');
-      fireTriggers(game, 'upkeep', { player: game.active });
-      return true;
-    case 'upkeep':
-      enterPhase(game, 'draw');
-      if (player.seat === 'human' || player.seat === 'ai') {
-        if (!(game.turn === 1 && game.mode === 'duel')) drawCards(game, game.active, 1);
-        fireTriggers(game, 'draw', { player: game.active });
-      }
-      return true;
-    case 'draw':
-      enterPhase(game, 'main1');
-      fireTriggers(game, 'main', { player: game.active });
-      if (player.seat === 'horde') {
-        game.stage = 1;
-        hordeMain(game, player);
-      }
-      return true;
-    case 'main1':
-      if (player.seat === 'horde') {
-        enterPhase(game, 'combat');
-        return true;
-      }
-      return false;
-    case 'main2':
-      if (player.seat === 'horde') {
-        enterPhase(game, 'end');
-        return true;
-      }
-      return false;
-    case 'combat':
-      if (game.stage === 0) {
-        game.stage = 1;
-        fireTriggers(game, 'combat', { player: game.active });
-        return true;
-      }
-      enterPhase(game, 'attackers');
-      return true;
-    case 'attackers':
-      if (game.stage === 0) {
-        if (player.battlefield.some((id) => canAttack(game, game.cards[id]))) return false;
-        enterPhase(game, 'main2');
-        return true;
-      }
-      if (!attackers(game).length) {
-        endCombat(game);
-        enterPhase(game, 'main2');
-        return true;
-      }
-      if (
-        offerWindow(
-          game,
-          'Attackers are declared',
-          'Last chance to act before blocks: kill, tap or bounce an attacker now.',
-          game.asked,
-          -1,
-        )
-      )
-        return true;
-      {
-        const ds = new Set(attackers(game).map((a) => defenderPlayer(game, a.attacking!)));
-        enterPhase(game, 'blockers');
-        game.blocksLeft = [...ds].filter((d) =>
-          permanents(game).some(
-            (b) =>
-              b.controller === d &&
-              attackers(game).some((a) => defenderPlayer(game, a.attacking!) === d && canBlock(game, b, a)),
-          ),
-        );
-        return true;
-      }
-    case 'blockers':
-      if (game.blocksLeft.length) return false;
-      enterPhase(game, 'tricks');
-      return true;
-    case 'tricks':
-      if (
-        offerWindow(
-          game,
-          'Blocks are locked in',
-          'Combat tricks work best here: the other player can no longer change their blocks.',
-          game.asked,
-          -1,
-        )
-      )
-        return true;
-      enterPhase(game, 'damage');
-      return true;
-    case 'damage':
-      if (game.stage < 2) {
-        combatDamage(game);
-        return true;
-      }
-      endCombat(game);
-      if (game.extraCombats > 0) {
-        game.extraCombats--;
-        enterPhase(game, 'combat');
-      } else enterPhase(game, 'main2');
-      return true;
-    case 'end':
-      if (game.stage === 0) {
-        game.stage = 1;
-        fireTriggers(game, 'end', { player: game.active });
-        return true;
-      }
-      if (
-        offerWindow(
-          game,
-          `${player.name}'s turn is ending`,
-          'A good time for instants and flash creatures: your own turn is next, so your mana comes right back.',
-          game.asked,
-          game.active,
-        )
-      )
-        return true;
-      enterPhase(game, 'cleanup');
-      return true;
-    case 'cleanup': {
-      const over = player.hand.length - 7;
-      if (
-        (player.seat === 'human' || player.seat === 'ai') &&
-        over > 0 &&
-        !statics(game).some(
-          ({ source, ability }) => ability.kind === 'noMaxHand' && source.controller === player.id,
-        )
-      ) {
-        ask(game, {
-          player: player.id,
-          kind: 'cards',
-          title: `Discard down to 7 cards`,
-          text: `You have ${player.hand.length} cards. The maximum hand size is 7 at the end of your turn.`,
-          options: asTargets(player.hand),
-          min: over,
-          max: over,
-          intent: 'lose',
-          op: 'cleanup',
-        });
-        return true;
-      }
-      for (const card of permanents(game)) {
-        card.damage = 0;
-        card.deathtouched = false;
-        card.tempPower = card.tempToughness = 0;
-        card.tempKeywords = [];
-        card.crewed = false;
-      }
-      game.version++;
-      beginTurn(game);
+    endCombat(game);
+    if (game.extraCombats === 0) return goTo(game, 'main2');
+    game.extraCombats--;
+    return goTo(game, 'combat');
+  },
+  main2: (game, player) => player.seat === 'horde' && goTo(game, 'end'),
+  end(game, player) {
+    if (game.stage === 0) {
+      game.stage = 1;
+      fireTriggers(game, 'end', { player: game.active });
       return true;
     }
+    return (
+      offerWindow(
+        game,
+        `${player.name}'s turn is ending`,
+        'A good time for instants and flash creatures: your own turn is next, so your mana comes right back.',
+        game.asked,
+        game.active,
+      ) || goTo(game, 'cleanup')
+    );
+  },
+  cleanup,
+};
+
+/** Mulligans, one player at a time, and then the first turn. */
+function setup(game: Game): boolean {
+  const player = game.players.find((someone) => hasHand(someone) && !game.asked.includes(someone.id));
+  if (!player) {
+    beginTurn(game);
+    return true;
   }
+  const lands = player.hand.filter((id) => isType(game.cards[id], 'Land')).length;
+  const mulliganNote = player.mulligans
+    ? ''
+    : freeMulligans(game)
+      ? ' Your first mulligan is free.'
+      : ' With only two players, every mulligan costs a card.';
+  ask(game, {
+    player: player.id,
+    kind: 'mulligan',
+    title: 'Keep this hand?',
+    text: `${lands} land${lands === 1 ? '' : 's'} and ${7 - lands} spells.${mulliganNote}`,
+    options: asTargets(player.hand),
+    min: 0,
+    max: 0,
+  });
+  return true;
+}
+
+function attackersStep(game: Game, player: Player): boolean {
+  const declared = game.stage !== 0;
+  if (!declared) {
+    if (player.battlefield.some((id) => canAttack(game, game.cards[id]))) return false;
+    return goTo(game, 'main2');
+  }
+  if (!attackers(game).length) {
+    endCombat(game);
+    return goTo(game, 'main2');
+  }
+  const waitingForYou = offerWindow(
+    game,
+    'Attackers are declared',
+    'Last chance to act before blocks: kill, tap or bounce an attacker now.',
+    game.asked,
+  );
+  if (waitingForYou) return true;
+  const defenders = new Set(attackers(game).map((card) => defenderPlayer(game, card.attacking!)));
+  enterPhase(game, 'blockers');
+  game.blocksLeft = [...defenders].filter((id) => hasPossibleBlock(game, id));
+  return true;
+}
+
+function hasPossibleBlock(game: Game, defender: number): boolean {
+  const incoming = attackers(game).filter((card) => defenderPlayer(game, card.attacking!) === defender);
+  return permanents(game).some(
+    (card) => card.controller === defender && incoming.some((attacker) => canBlock(game, card, attacker)),
+  );
+}
+
+const MAX_HAND_SIZE = 7;
+
+function cleanup(game: Game, player: Player): boolean {
+  const extra = player.hand.length - MAX_HAND_SIZE;
+  const noLimit = () =>
+    statics(game).some(
+      ({ source, ability }) => ability.kind === 'noMaxHand' && source.controller === player.id,
+    );
+  if (hasHand(player) && extra > 0 && !noLimit()) {
+    ask(game, {
+      player: player.id,
+      kind: 'cards',
+      title: 'Discard down to 7 cards',
+      text: `You have ${player.hand.length} cards. The maximum hand size is 7 at the end of your turn.`,
+      options: asTargets(player.hand),
+      min: extra,
+      max: extra,
+      intent: 'lose',
+      op: 'cleanup',
+    });
+    return true;
+  }
+  // 514.2: damage and "until end of turn" effects wear off together.
+  for (const card of permanents(game)) {
+    card.damage = 0;
+    card.deathtouched = false;
+    card.tempPower = card.tempToughness = 0;
+    card.tempKeywords = [];
+    card.crewed = false;
+  }
+  game.version++;
+  beginTurn(game);
+  return true;
 }
 
 export type Waiting = { player: number; kind: 'prompt' | 'main' | 'attack' | 'block' } | null;
 
+/** Who has to decide something right now, or null while the game can go on by itself. */
 export function waiting(game: Game): Waiting {
   if (game.over) return null;
   if (game.pending) return { player: game.pending.player, kind: 'prompt' };

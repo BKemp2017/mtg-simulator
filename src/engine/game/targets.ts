@@ -1,5 +1,4 @@
 // Who and what a spell can point at.
-import { planMana } from '../mana.ts';
 import {
   amountOf,
   faceOf,
@@ -35,22 +34,21 @@ const targetsPlayer = (effect: Effect) =>
 
 export function legalTargets(game: Game, spec: TargetSpec, you: number, sourceId?: number): Target[] {
   const out: Target[] = [];
-  const card = sourceId !== undefined ? game.cards[sourceId] : undefined;
-  const col = card ? faceOf(card).colors : [];
+  const sourceColors = sourceId !== undefined ? faceOf(game.cards[sourceId]).colors : [];
   if (spec.players)
     for (const player of livingPlayers(game))
       if (spec.players === 'any' || player.id !== you) out.push({ kind: 'player', id: player.id });
   if (spec.filter)
-    for (const other of permanents(game)) {
-      if (!matches(game, other, spec.filter, you, sourceId)) continue;
-      const stats = statsOf(game, other);
+    for (const card of permanents(game)) {
+      if (!matches(game, card, spec.filter, you, sourceId)) continue;
+      const stats = statsOf(game, card);
       if (
         stats.keywords.has('shroud') ||
-        (stats.keywords.has('hexproof') && other.controller !== you) ||
-        col.some((x) => stats.protection.has(x))
+        (stats.keywords.has('hexproof') && card.controller !== you) ||
+        sourceColors.some((color) => stats.protection.has(color))
       )
         continue;
-      out.push({ kind: 'card', id: other.id });
+      out.push({ kind: 'card', id: card.id });
     }
   if (spec.graveyard)
     for (const player of game.players)
@@ -96,123 +94,129 @@ export const isHarmful = (effect: Effect): boolean =>
 export function hasTargets(game: Game, effects: Effect[], playerId: number, sourceId: number): boolean {
   return effects.every((effect) => {
     if (effect.op === 'modal')
-      return effect.modes.some((m) => hasTargets(game, m.effects, playerId, sourceId));
+      return effect.modes.some((mode) => hasTargets(game, mode.effects, playerId, sourceId));
     const spec = targetSpecOf(effect);
     return !spec || spec.min === 0 || legalTargets(game, spec, playerId, sourceId).length >= spec.min;
   });
 }
 
-/** Returns false while waiting for the player to choose. */
-export function chooseTargets(game: Game, item: StackItem, i: number): boolean {
-  const effect = item.effects[i];
-  const wanted = targetSpecOf(effect);
-  if (!wanted || item.targets[i]) return true;
+/** Chooses targets for one effect. Returns false while waiting for the player to choose. */
+export function chooseTargets(game: Game, item: StackItem, index: number): boolean {
+  const effect = item.effects[index];
+  const spec = targetSpecOf(effect);
+  if (!spec || item.targets[index]) return true;
+
+  // "Target player draws a card and loses 1 life" has one target, not two.
   if (targetsPlayer(effect)) {
-    const j = item.effects.findIndex((inner, k) => k < i && targetsPlayer(inner) && item.targets[k]);
-    if (j >= 0) {
-      item.targets[i] = item.targets[j];
+    const earlier = item.effects.findIndex(
+      (other, i) => i < index && targetsPlayer(other) && item.targets[i],
+    );
+    if (earlier >= 0) {
+      item.targets[index] = item.targets[earlier];
       return true;
     }
   }
   if (item.answer?.targets) {
-    let options = item.answer.targets;
+    const chosen = item.answer.targets;
     item.answer = null;
-    item.targets[i] = options;
-    for (const target of options)
-      if (
-        target.kind === 'card' &&
-        game.cards[target.id].controller !== item.controller &&
-        game.cards[target.id].zone === 'battlefield'
-      ) {
-        const w = faceOf(game.cards[target.id]).script.ward;
-        if (!w) continue;
-        const pl = planMana(game, item.controller, [String(w)]);
-        if (pl) {
-          payMana(game, item.controller, [String(w)]);
-          say(game, item.controller, `Paid {${w}} for ward on ${nameOf(game, target.id)}.`, target.id);
-        } else {
-          say(
-            game,
-            item.controller,
-            `Ward: couldn't pay {${w}}, so targeting ${nameOf(game, target.id)} is countered.`,
-            target.id,
-          );
-          options = [];
-          item.targets[i] = [];
-        }
-      }
+    item.targets[index] = payForWard(game, item, chosen) ? chosen : [];
     return true;
   }
-  let targets = legalTargets(game, wanted, item.controller, item.card);
-  if (item.effects[i - 1]?.op === 'pick' || effect.op === 'damage')
-    targets = targets.filter(
-      (target) =>
-        !item.targets.some(
-          (options, k) =>
-            k < i &&
-            options?.some((option) => sameTarget(option, target)) &&
-            targetSpecOf(item.effects[k]) !== null,
-        ),
-    );
-  if (!targets.length) {
-    item.targets[i] = [];
+  let options = legalTargets(game, spec, item.controller, item.card);
+  if (item.effects[index - 1]?.op === 'pick' || effect.op === 'damage')
+    options = options.filter((option) => !alreadyTargeted(item, index, option));
+  if (!options.length) {
+    item.targets[index] = [];
     return true;
   }
-  const src = faceOf(game.cards[item.card]).name;
-  const harm = isHarmful(effect);
-  const div = effect.op === 'damage' && effect.divided;
+
+  const source = game.cards[item.card];
+  const { name } = faceOf(source);
+  const damage =
+    effect.op === 'damage' ? amountOf(game, effect.amount, item.controller, source, item) : undefined;
+  const most = effect.op === 'damage' && effect.divided ? damage! : spec.max;
   ask(game, {
     player: item.controller,
     kind: 'target',
     title:
-      wanted.max > 1
-        ? `${src}: choose up to ${Math.min(wanted.max, targets.length)} targets`
-        : `${src}: choose a target`,
+      spec.max > 1
+        ? `${name}: choose up to ${Math.min(spec.max, options.length)} targets`
+        : `${name}: choose a target`,
     text: item.text,
     source: item.card,
-    options: targets,
-    min: Math.min(wanted.min, targets.length),
-    max: Math.min(
-      div ? amountOf(game, effect.amount, item.controller, game.cards[item.card], item) : wanted.max,
-      targets.length,
-    ),
-    intent: harm ? 'harm' : 'help',
+    options,
+    min: Math.min(spec.min, options.length),
+    max: Math.min(most, options.length),
+    intent: isHarmful(effect) ? 'harm' : 'help',
     op: effect.op,
-    amount:
-      effect.op === 'damage'
-        ? amountOf(game, effect.amount, item.controller, game.cards[item.card], item)
-        : undefined,
+    amount: damage,
   });
   return false;
 }
 
-export const asTargets = (ids: number[]): Target[] => ids.map((id) => ({ kind: 'card', id }));
+const alreadyTargeted = (item: StackItem, index: number, option: Target) =>
+  item.targets.some(
+    (targets, i) =>
+      i < index &&
+      targets?.some((target) => sameTarget(target, option)) &&
+      targetSpecOf(item.effects[i]) !== null,
+  );
 
-export function refTargets(game: Game, item: StackItem, selector: Selector, i: number): Target[] {
-  if (selector.sel === 'target')
-    return (item.targets[i] ?? []).filter(
-      (target) => target.kind !== 'card' || game.cards[target.id].zone === 'battlefield',
-    );
-  if (selector.sel === 'all')
-    return permanents(game)
-      .filter((card) => matches(game, card, selector.filter, item.controller, item.card))
-      .map((card) => ({ kind: 'card', id: card.id }));
-  const id =
-    selector.ref === 'self'
-      ? item.card
-      : selector.ref === 'attached'
-        ? game.cards[item.card].attached
-        : selector.ref === 'cause'
-          ? item.cause?.card
-          : null;
-  if (selector.ref === 'target' || selector.ref === 'first')
-    return (selector.ref === 'target' ? item.lastTargets : item.firstTargets).filter(
-      (target) => target.kind !== 'card' || game.cards[target.id].zone === 'battlefield',
-    );
-  return id != null && game.cards[id].zone === 'battlefield' ? [{ kind: 'card', id }] : [];
+/** 702.21: ward. Pays automatically when possible. Returns false if any of it couldn't be paid. */
+function payForWard(game: Game, item: StackItem, targets: Target[]): boolean {
+  let paid = true;
+  for (const target of targets) {
+    if (target.kind !== 'card') continue;
+    const card = game.cards[target.id];
+    const { ward } = faceOf(card).script;
+    if (!ward || card.controller === item.controller || card.zone !== 'battlefield') continue;
+    if (payMana(game, item.controller, [String(ward)]))
+      say(game, item.controller, `Paid {${ward}} for ward on ${nameOf(game, card.id)}.`, card.id);
+    else {
+      say(
+        game,
+        item.controller,
+        `Ward: couldn't pay {${ward}}, so targeting ${nameOf(game, card.id)} is countered.`,
+        card.id,
+      );
+      paid = false;
+    }
+  }
+  return paid;
 }
 
-export function playersFor(game: Game, item: StackItem, who: Who, i: number): number[] {
+export const asTargets = (ids: number[]): Target[] => ids.map((id) => ({ kind: 'card', id }));
+
+/** Turns "target creature", "all creatures" or "that creature" into actual things on the table. */
+export function refTargets(game: Game, item: StackItem, selector: Selector, index: number): Target[] {
+  const stillHere = (target: Target) =>
+    target.kind !== 'card' || game.cards[target.id].zone === 'battlefield';
+  if (selector.sel === 'target') return (item.targets[index] ?? []).filter(stillHere);
+  if (selector.sel === 'all')
+    return asTargets(
+      permanents(game)
+        .filter((card) => matches(game, card, selector.filter, item.controller, item.card))
+        .map((card) => card.id),
+    );
+  const ids: Record<'self' | 'attached' | 'cause', number | null | undefined> = {
+    self: item.card,
+    attached: game.cards[item.card].attached,
+    cause: item.cause?.card,
+  };
+  switch (selector.ref) {
+    case 'target':
+      return item.lastTargets.filter(stillHere);
+    case 'first':
+      return item.firstTargets.filter(stillHere);
+    default: {
+      const id = ids[selector.ref];
+      return id != null ? asTargets([id]).filter(stillHere) : [];
+    }
+  }
+}
+
+/** Turns "each opponent" or "that player" into actual players. */
+export function playersFor(game: Game, item: StackItem, who: Who, index: number): number[] {
   if (typeof who === 'object') return [who.player];
   switch (who) {
     case 'you':
@@ -223,7 +227,9 @@ export function playersFor(game: Game, item: StackItem, who: Who, i: number): nu
       return livingPlayers(game).map((player) => player.id);
     case 'target':
     case 'targetOpponent':
-      return (item.targets[i] ?? []).filter((target) => target.kind === 'player').map((target) => target.id);
+      return (item.targets[index] ?? [])
+        .filter((target) => target.kind === 'player')
+        .map((target) => target.id);
     case 'controller':
       return item.lastKnown ? [item.lastKnown.controller] : [];
     case 'that': {

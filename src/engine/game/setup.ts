@@ -5,7 +5,7 @@ import { shuffle } from './random.ts';
 import { pump } from './stack.ts';
 import { createCard, takeTopCard } from './zones.ts';
 
-const emptyPool = (): ManaPool => ({ W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 });
+export const emptyPool = (): ManaPool => ({ W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 });
 
 export interface SeatSpec {
   name: string;
@@ -15,7 +15,7 @@ export interface SeatSpec {
   first?: boolean;
 }
 
-export function newGame(o: {
+export function newGame(setup: {
   mode: Mode;
   seats: SeatSpec[];
   seed?: number;
@@ -24,12 +24,12 @@ export function newGame(o: {
   skill?: Skill;
 }): Game {
   const game: Game = {
-    mode: o.mode,
+    mode: setup.mode,
     players: [],
     cards: {},
     nextId: 1,
-    rng: o.seed ?? Math.floor(Math.random() * 2 ** 31),
-    active: o.start ?? 0,
+    rng: setup.seed ?? Math.floor(Math.random() * 2 ** 31),
+    active: setup.start ?? 0,
     turn: 0,
     phase: 'setup',
     stage: 0,
@@ -41,9 +41,9 @@ export function newGame(o: {
     attacked: false,
     extraCombats: 0,
     extraTurns: 0,
-    hordeSetup: Math.max(0, (o.hordeSetup ?? 0) - 1),
-    first: o.start ?? 0,
-    skill: o.skill ?? 'normal',
+    hordeSetup: Math.max(0, (setup.hordeSetup ?? 0) - 1),
+    first: setup.start ?? 0,
+    skill: setup.skill ?? 'normal',
     log: [],
     logCount: 0,
     winner: null,
@@ -52,8 +52,8 @@ export function newGame(o: {
     quiet: false,
     asked: [],
   };
-  o.seats.forEach((seat, i) => {
-    const identity = [...new Set(seat.commanders.flatMap((d) => getDef(d).identity))];
+  setup.seats.forEach((seat, i) => {
+    const identity = [...new Set(seat.commanders.flatMap((definition) => getDef(definition).identity))];
     const player: Player = {
       id: i,
       name: seat.name,
@@ -79,16 +79,16 @@ export function newGame(o: {
       counters: {},
     };
     game.players.push(player);
-    for (const d of seat.cards) player.library.push(createCard(game, d, i, 'library').id);
-    for (const d of seat.commanders) {
-      const card = createCard(game, d, i, 'command');
+    for (const definition of seat.cards) player.library.push(createCard(game, definition, i, 'library').id);
+    for (const definition of seat.commanders) {
+      const card = createCard(game, definition, i, 'command');
       card.commander = true;
       player.command.push(card.id);
       player.timesCast[card.id] = 0;
     }
     shuffle(game, player.library);
     if (seat.seat === 'human' || seat.seat === 'ai')
-      for (let k = 0; k < 7; k++) player.hand.push(takeTopCard(game, player)!);
+      for (let n = 0; n < 7; n++) player.hand.push(takeTopCard(game, player)!);
   });
   game.asked = [];
   pump(game);
