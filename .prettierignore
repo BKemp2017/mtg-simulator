@@ -1,0 +1,7 @@
+dist
+coverage
+.card-cache
+.data
+package-lock.json
+src/data
+*.md
