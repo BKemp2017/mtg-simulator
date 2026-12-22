@@ -574,7 +574,10 @@ textarea {
   min-height: 640px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 330px;
-  grid-template-rows: minmax(0, 1fr) 52px minmax(0, 1.08fr) 158px;
+  /* Cards in your hand always fit whole. They shrink a little in a short window. */
+  --hand-card: clamp(104px, 14.5dvh, 146px);
+  --hand-row: calc(var(--hand-card) * 1.394 + 24px);
+  grid-template-rows: minmax(0, 1fr) 52px minmax(0, 1.08fr) var(--hand-row);
   grid-template-areas: 'foes side' 'mid side' 'mine side' 'hand side';
   gap: 6px;
   padding: 6px 0 0 6px;
@@ -582,7 +585,8 @@ textarea {
   user-select: none;
 }
 .table.goldfish {
-  grid-template-rows: 120px 52px minmax(0, 1fr) 158px;
+  --hand-card: clamp(104px, 17dvh, 146px);
+  grid-template-rows: 120px 52px minmax(0, 1fr) var(--hand-row);
 }
 .foes {
   grid-area: foes;
@@ -959,20 +963,20 @@ textarea {
   border-radius: 7px;
 }
 .hand .hc {
-  flex: 0 1 146px;
+  flex: 0 1 var(--hand-card);
   min-width: 0;
-  height: 144px;
+  height: calc(var(--hand-card) * 1.394 + 8px);
   transition: translate 0.14s ease-out;
 }
 .hand .hc > .ci {
-  width: 146px;
+  width: var(--hand-card);
 }
 .hand .hc:last-child {
   flex-shrink: 0;
 }
 .hand .hc:hover,
 .hand .hc:focus-visible {
-  translate: 0 -46px;
+  translate: 0 -10px;
   z-index: 5;
 }
 .hc.can > .ci {

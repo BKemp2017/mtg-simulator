@@ -68,6 +68,19 @@ describe('on a computer', () => {
       expect(await page.locator('.seat.mine').count()).toBe(1);
     }));
 
+  it('shows the whole of every card in your hand', () =>
+    withPage(DESKTOP, async (page) => {
+      await startGame(page);
+      for (const height of [1000, 867, 650]) {
+        await page.setViewportSize({ width: 1600, height });
+        const hidden = await page.evaluate(() => {
+          const cards = [...document.querySelectorAll('.hand .hc > .ci')];
+          return Math.max(...cards.map((card) => card.getBoundingClientRect().bottom)) - innerHeight;
+        });
+        expect(hidden).toBeLessThanOrEqual(0);
+      }
+    }));
+
   it('changes life, draws, makes tokens, and undoes all of it', () =>
     withPage(DESKTOP, async (page) => {
       await startGame(page);
