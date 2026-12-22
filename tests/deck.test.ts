@@ -1,3 +1,4 @@
+// Reading deck lists, and the rules for building a deck.
 import { expect, it } from 'vitest';
 import { checkDeck, parseList } from '../src/engine/deck.ts';
 import { card, land } from './helpers.ts';

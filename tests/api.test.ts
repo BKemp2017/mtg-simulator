@@ -1,3 +1,4 @@
+// The parts of the server that other devices can reach.
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';

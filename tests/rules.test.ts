@@ -1,3 +1,4 @@
+// How the engine plays: casting, combat, triggers, undo and hints.
 import { describe, expect, it } from 'vitest';
 import {
   activate,

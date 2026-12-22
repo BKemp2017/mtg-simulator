@@ -1,3 +1,4 @@
+// Made-up cards and shortcuts for setting up a game in tests.
 import { expect } from 'vitest';
 import { autoAct } from '../src/engine/ai.ts';
 import {

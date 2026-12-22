@@ -1,3 +1,4 @@
+// Getting cards, tokens and images from Scryfall.
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
