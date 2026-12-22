@@ -1,7 +1,7 @@
 // The referee: turn structure, stack, combat, commander rules. Every public action mutates `g`
 // and then runs `pump`, which advances the game until somebody has a decision to make.
 import type {
-  Activated, Answer, CardInst, Cost, Effect, Filter, Game, Lki, Mode, Pending, Phase, Player, Pool, Seat, Sel, StackItem, Target, TargetSpec, TokenSpec, Trigger, TriggerOn, Who, Zone,
+  Activated, Answer, CardInst, Cost, Effect, Filter, Game, Lki, Mode, Pending, Phase, Player, Pool, Seat, Sel, Skill, StackItem, Target, TargetSpec, TokenSpec, Trigger, TriggerOn, Who, Zone,
 } from './types.ts';
 import { defineToken, getDef } from './cards.ts';
 import { abilityColors, planMana } from './mana.ts';
@@ -21,10 +21,10 @@ export function say(g: Game, p: number, text: string, card?: number, teach?: str
 
 // ---------- setup ----------
 export interface SeatSpec { name: string; seat: Seat; commanders: string[]; cards: string[]; first?: boolean }
-export function newGame(o: { mode: Mode; seats: SeatSpec[]; seed?: number; hordeSetup?: number; start?: number }): Game {
+export function newGame(o: { mode: Mode; seats: SeatSpec[]; seed?: number; hordeSetup?: number; start?: number; skill?: Skill }): Game {
   const g: Game = {
     mode: o.mode, players: [], cards: {}, nextId: 1, rng: o.seed ?? Math.floor(Math.random() * 2 ** 31), active: o.start ?? 0, turn: 0, phase: 'setup', stage: 0, stack: [], triggers: [], pending: null, pid: 0,
-    blocksLeft: [], attacked: false, extraCombats: 0, extraTurns: 0, hordeSetup: Math.max(0, (o.hordeSetup ?? 0) - 1), first: o.start ?? 0, log: [], logN: 0, winner: null, over: false, v: 1, quiet: false, asked: [],
+    blocksLeft: [], attacked: false, extraCombats: 0, extraTurns: 0, hordeSetup: Math.max(0, (o.hordeSetup ?? 0) - 1), first: o.start ?? 0, skill: o.skill ?? 'normal', log: [], logN: 0, winner: null, over: false, v: 1, quiet: false, asked: [],
   };
   o.seats.forEach((s, i) => {
     const identity = [...new Set(s.commanders.flatMap((d) => getDef(d).identity))];

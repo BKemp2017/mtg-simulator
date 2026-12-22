@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Learn Commander by playing it: paste your deck, see the real cards, get coached.",
+  "description": "Learn Magic's Commander format by playing it. Purely vibe coded with Claude to simulate gameplay and help you learn.",
   "engines": {
     "node": ">=20"
   },

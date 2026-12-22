@@ -1,6 +1,8 @@
 # Commander trainer
 
-Learn Commander by playing it. Paste your deck, see the real cards, and play against a practice target, a zombie horde, or up to three computer opponents. A hint button coaches you as you go.
+A local game for learning Magic: The Gathering's Commander format by playing it. Paste your own deck, see the real cards, and play against a practice target, a zombie horde, or up to three computer opponents, with a coach that explains the rules and suggests plays.
+
+> **This project is purely vibe coded with Claude.** Every line was written by Claude, Anthropic's AI, from plain-English requests. It exists to simulate gameplay and help people learn. It isn't an official rules engine, so if the game and the official rules disagree, trust the rules.
 
 It runs entirely on your computer.
 
@@ -42,9 +44,25 @@ That covers TCGplayer Mass Entry and exports from Moxfield, Archidekt and Arena.
 | One opponent | Combat and removal against a computer deck |
 | Four-player table | Threat assessment. Your saved decks can be the opponents |
 
+## Difficulty and coaching
+
+Pick a difficulty for the horde and the computer opponents:
+
+| | Computer opponents | Horde |
+| --- | --- | --- |
+| Easy | Wastes mana, attacks timidly, forgets to block | 40 cards, 5 turns to set up |
+| Medium | Plays a solid game | 60 cards, 4 turns to set up |
+| Hard | Tests its options before each move. It never looks at your hand | 80 cards, 3 turns to set up |
+
+Turn the coaching down as you improve. You can change it mid-game:
+
+- **Full:** rules tips, hints, answers and the look-ahead.
+- **Nudges only:** Hint gives you a clue but never the answer.
+- **Off:** no hints, no tips, and no outline on the cards you can play.
+
 ## Controls
 
-- **Click or drag** a card to play it. Cards you can play right now have a teal outline. Clicking one you can't play tells you why.
+- **Click or drag** a card to play it. Cards you can play right now have a teal outline, unless coaching is off. Clicking one you can't play tells you why.
 - **Right-click** any card for its abilities, tapping for mana, and changes by hand.
 - **Life, library and tokens** sit next to your life total: `+` and `−`, Shuffle, Draw, + Treasure, and Tokens. Click the deck to look through it and take a card. Most cards do all of this for you.
 - **Hint** (or `H`) gives a nudge first, then the play and the reason. **Test it** plays out quick games from your position and compares your options.
@@ -64,7 +82,7 @@ Simplified for now:
 - Kicker, flashback and similar alternative ways to cast are done by hand. Split and adventure cards use their first half. Double-faced lands and spells let you choose a side.
 - "Spend this mana only on…" limits aren't enforced.
 - When several of your triggers happen at once, the game picks the order.
-- Computer opponents play simply, don't bluff, and skip card text the game can't automate.
+- Computer opponents don't bluff or make deals, and skip card text the game can't automate.
 
 ## How it's put together
 

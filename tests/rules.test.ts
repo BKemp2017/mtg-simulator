@@ -4,7 +4,7 @@ import { autoAct } from '../src/engine/ai.ts';
 import { TOKEN_TEXT } from '../src/engine/parse.ts';
 import { faceOf, stats } from '../src/engine/state.ts';
 import { planMana } from '../src/engine/mana.ts';
-import { simulate } from '../src/engine/sim.ts';
+import { simulate, smartAct } from '../src/engine/sim.ts';
 import type { Game } from '../src/engine/types.ts';
 import { card, land } from './helpers.ts';
 
@@ -87,4 +87,12 @@ describe('tokens and tutors', () => {
     cast(g, 0, s.id); answer(g, { targets: [{ t: 'card', id: junk.id }] }); expect(g.pending?.op).toBe('search'); answer(g, { targets: [{ t: 'card', id: want.id }] });
     expect([junk.zone, want.zone, g.players[0].shuffles]).toEqual(['graveyard', 'hand', n + 1]);
   });
+});
+
+it('every difficulty plays a full game, and Hard leaves hidden cards alone', () => {
+  for (const skill of ['easy', 'hard'] as const) {
+    const seat = (name: string) => ({ name, seat: 'ai' as const, commanders: [cmd], cards: [...Array(24).fill(mountain), ...Array(30).fill(bear)] });
+    const g = newGame({ mode: 'duel', seats: [seat('A'), seat('B')], seed: 3, skill }); for (let i = 0; i < 1500 && !g.over; i++) { const hand = g.players[1 - g.active].hand.slice(), n = g.turn; if (!smartAct(g)) break; if (g.turn === n && g.phase === 'main1') expect(g.players[1 - g.active].hand).toEqual(hand); }
+    expect(g.over).toBe(true);
+  }
 });

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Mode, RawCard } from '../engine/types.ts';
+import type { Mode, RawCard, Skill } from '../engine/types.ts';
 import { define, getDef } from '../engine/cards.ts';
 import type { Deck } from '../engine/deck.ts';
 import { automation, canCommand, checkDeck, deckCards } from '../engine/deck.ts';
@@ -9,6 +9,8 @@ import type { Difficulty } from '../engine/horde.ts';
 import { CardImage } from './Card.tsx';
 import type { SavedDeck } from './data.ts';
 import { fetchCards, fetchPrintings, loadDeck, savedDecks, storeDecks } from './data.ts';
+import { COACHING, getCoaching, getPref, setPref } from './prefs.ts';
+import type { Coaching } from './prefs.ts';
 import kaalia from '../data/decks/kaalia.txt?raw';
 import green from '../data/decks/green.txt?raw';
 import red from '../data/decks/red.txt?raw';
@@ -16,18 +18,22 @@ import white from '../data/decks/white.txt?raw';
 
 const BUILTIN: SavedDeck[] = [{ id: 'kaalia', name: 'Kaalia, demons and dragons', text: kaalia, builtin: true }, { id: 'green', name: 'Goreclaw, big green creatures', text: green, builtin: true }, { id: 'red', name: 'Krenko, goblin swarm', text: red, builtin: true }, { id: 'white', name: 'Lyra, angels', text: white, builtin: true }];
 const FOES = ['green', 'red', 'white'];
-export interface Setup { mode: Mode; seats: SeatSpec[]; hordeSetup?: number }
+export interface Setup { mode: Mode; seats: SeatSpec[]; hordeSetup?: number; skill?: Skill }
 const MODES: { id: Mode; name: string; text: string }[] = [
   { id: 'goldfish', name: 'Goldfish', text: 'No opponent fights back. Learn your opening hands, mana and combos.' },
   { id: 'horde', name: 'Horde', text: 'A zombie army grows and attacks every turn. Survive until its deck runs out.' },
   { id: 'duel', name: 'One opponent', text: 'A computer deck that casts, attacks and blocks.' },
   { id: 'pod', name: 'Four-player table', text: 'Three computer decks. Real Commander: pick your fights.' },
 ];
+const LEVELS = {
+  horde: { easy: 'Easy: 40 cards, 5 turns to set up', normal: 'Medium: 60 cards, 4 turns to set up', hard: 'Hard: 80 cards, 3 turns to set up' },
+  ai: { easy: 'Easy: makes beginner mistakes', normal: 'Medium: plays a solid game', hard: 'Hard: thinks ahead each move' },
+};
 const SECTIONS = ['Creature', 'Planeswalker', 'Instant', 'Sorcery', 'Artifact', 'Enchantment', 'Land'];
 
 export function Home({ onStart }: { onStart: (s: Setup) => void }) {
   const [decks, setDecks] = useState<SavedDeck[]>(() => [...savedDecks(), ...BUILTIN]); const [sel, setSel] = useState(decks[0].id); const [deck, setDeck] = useState<(Deck & { offline: boolean }) | null>(null); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
-  const [editing, setEditing] = useState<SavedDeck | null>(null); const [mode, setMode] = useState<Mode>('goldfish'); const [foes, setFoes] = useState(FOES); const [diff, setDiff] = useState<Difficulty>('normal'); const [art, setArt] = useState<{ name: string; list: RawCard[] | null; err?: string } | null>(null); const run = useRef(0);
+  const [editing, setEditing] = useState<SavedDeck | null>(null); const [mode, setMode] = useState<Mode>('goldfish'); const [foes, setFoes] = useState(FOES); const [diff, setDiff] = useState<Difficulty>(() => getPref('difficulty', ['easy', 'normal', 'hard'] as const, 'easy')); const [coach, setCoach] = useState<Coaching>(getCoaching); const [art, setArt] = useState<{ name: string; list: RawCard[] | null; err?: string } | null>(null); const run = useRef(0);
   const cur = decks.find((d) => d.id === sel) ?? decks[0];
   const load = async (s: SavedDeck) => { const n = ++run.current; setBusy(true); setErr(''); try { const d = await loadDeck(s); if (n === run.current) setDeck(d); } catch { if (n === run.current) { setDeck(null); setErr("Couldn't load the cards. Make sure the app was started with npm start, then try again."); } } finally { if (n === run.current) setBusy(false); } };
   useEffect(() => { void load(cur); /* reload when the pick changes */ }, [sel]);
@@ -45,7 +51,7 @@ export function Home({ onStart }: { onStart: (s: Setup) => void }) {
       if (mode === 'goldfish') seats.push({ name: 'Practice target', seat: 'dummy', commanders: [], cards: [] });
       if (mode === 'horde') { const { cards } = await fetchCards(HORDE_CARDS.map(([name]) => ({ name }))); seats.push({ name: 'The horde', seat: 'horde', commanders: [], cards: hordeDeck(cards.filter((c): c is RawCard => !!c), diff) }); }
       if (mode === 'duel' || mode === 'pod') for (const id of mode === 'duel' ? foes.slice(0, 1) : foes) { const s = decks.find((d) => d.id === id) ?? BUILTIN[1]; const d = await loadDeck(s); if (!d.commanders.length) throw new Error(`${s.name} has no commander.`); let name = getDef(d.commanders[0]).name.split(/[,/]/)[0].trim(); if (seats.some((x) => x.name === name)) name += ' 2'; while (seats.some((x) => x.name === name)) name = name.replace(/\d+$/, (n) => String(+n + 1)); seats.push({ name, seat: 'ai', commanders: d.commanders, cards: deckCards(d) }); }
-      onStart({ mode, seats, hordeSetup: mode === 'horde' ? HORDE[diff].setup : 0 });
+      onStart({ mode, seats, skill: diff, hordeSetup: mode === 'horde' ? HORDE[diff].setup : 0 });
     } catch (e) { setErr(e instanceof Error && e.message.includes('commander') ? e.message : "Couldn't load the opponent's cards. Check your internet connection and try again."); setBusy(false); }
   };
   const openArt = async (name: string) => { setArt({ name, list: null }); try { const list = await fetchPrintings(name); setArt((a) => (a?.name === name ? { name, list } : a)); } catch { setArt((a) => (a?.name === name ? { name, list: [], err: "Couldn't reach Scryfall for other versions." } : a)); } };
@@ -84,7 +90,8 @@ export function Home({ onStart }: { onStart: (s: Setup) => void }) {
       <aside className="play">
         <h2>Play</h2>
         <div role="radiogroup" aria-label="Game type">{MODES.map((m) => <button key={m.id} role="radio" aria-checked={mode === m.id} className={`mode ${mode === m.id ? 'on' : ''}`} onClick={() => setMode(m.id)}><b>{m.name}</b><span>{m.text}</span></button>)}</div>
-        {mode === 'horde' && <label className="field">Difficulty<select value={diff} onChange={(e) => setDiff(e.target.value as Difficulty)}><option value="easy">Easy: 40-card horde, 5 turns to set up</option><option value="normal">Normal: 60-card horde, 4 turns to set up</option><option value="hard">Hard: 80-card horde, 3 turns to set up</option></select></label>}
+        {mode !== 'goldfish' && <label className="field">Difficulty<select value={diff} onChange={(e) => { setDiff(e.target.value as Difficulty); setPref('difficulty', e.target.value); }}>{(['easy', 'normal', 'hard'] as const).map((d) => <option key={d} value={d}>{LEVELS[mode === 'horde' ? 'horde' : 'ai'][d]}</option>)}</select></label>}
+        <label className="field">Coaching<select value={coach} onChange={(e) => { setCoach(e.target.value as Coaching); setPref('coaching', e.target.value); }}>{COACHING.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
         {(mode === 'duel' || mode === 'pod') && (mode === 'duel' ? [0] : [0, 1, 2]).map((i) => <label key={i} className="field">Opponent{mode === 'pod' ? ` ${i + 1}` : ''}<select value={foes[i]} onChange={(e) => setFoes(foes.map((f, k) => (k === i ? e.target.value : f)))}>{decks.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>)}
         <button className="btn go" disabled={!ready} onClick={start}>{busy ? 'Loading…' : 'Start game'}</button>
         {deck && !ready && !busy && <p className="dim">{!deck.commanders.length ? 'Choose a commander first.' : 'Add at least 40 cards to play.'}</p>}

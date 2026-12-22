@@ -138,12 +138,14 @@ export interface Pending {
 }
 
 export type Phase = 'setup' | 'untap' | 'upkeep' | 'draw' | 'main1' | 'combat' | 'attackers' | 'blockers' | 'tricks' | 'damage' | 'main2' | 'end' | 'cleanup';
+/** How well the computer opponents play. */
+export type Skill = 'easy' | 'normal' | 'hard';
 export type Mode = 'goldfish' | 'horde' | 'duel' | 'pod';
 
 export interface LogLine { n: number; turn: number; p: number; text: string; card?: number; teach?: string }
 export interface Game {
   mode: Mode; players: Player[]; cards: Record<number, CardInst>; nextId: number; rng: number;
   active: number; turn: number; phase: Phase; stage: number; stack: StackItem[]; triggers: StackItem[]; pending: Pending | null; pid: number;
-  blocksLeft: number[]; attacked: boolean; extraCombats: number; extraTurns: number; landfallHint?: boolean; hordeSetup: number; first: number;
+  blocksLeft: number[]; attacked: boolean; extraCombats: number; extraTurns: number; landfallHint?: boolean; hordeSetup: number; first: number; skill: Skill;
   log: LogLine[]; logN: number; winner: number | null; over: boolean; v: number; quiet: boolean; asked: number[];
 }

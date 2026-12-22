@@ -2,7 +2,7 @@
 // and the look-ahead simulator uses it to play out the rest of the game.
 import type { Activated, Answer, CardInst, Effect, Game, Pending, Target } from './types.ts';
 import { getDef } from './cards.ts';
-import { activate, answer, abilitiesOf, canActivate, canCast, canPlayLand, cast, costOf, declareAttack, declareBlocks, isHarm, next, playLand, waiting } from './game.ts';
+import { activate, answer, abilitiesOf, canActivate, canCast, canPlayLand, cast, costOf, declareAttack, declareBlocks, isHarm, next, playLand, rand, waiting } from './game.ts';
 import { manaAvailable, manaSources, planMana } from './mana.ts';
 import { attackers, canAttack, canBlock, countF, defenderPlayer, faceOf, has, isType, matches, mvOf, nameOf, numOf, opps, permanents, stats } from './state.ts';
 import { costValue } from './cards.ts';
@@ -184,9 +184,19 @@ export function planBlocks(g: Game, p: number): BlockPlan[] {
   return out;
 }
 
+/** Beginner play: often leaves mana unused, attacks timidly and forgets to block. */
+function easyAct(g: Game, p: number, kind: 'main' | 'attack' | 'block'): boolean {
+  if (kind === 'attack') { declareAttack(g, planAttack(g, p).filter(() => rand(g) < 0.55)); return true; }
+  if (kind === 'block') { declareBlocks(g, p, planBlocks(g, p).filter(() => rand(g) < 0.6)); return true; }
+  const r = rank(g, p).filter((x) => x.action.a !== 'pass' && x.score >= 1.5); const land = r.find((x) => x.action.a === 'land');
+  if (land && doAction(g, p, land.action).ok) return true;
+  if (r.length && rand(g) < 0.6 && doAction(g, p, r[Math.floor(rand(g) * r.length)].action).ok) return true;
+  next(g); return true;
+}
 /** Make the next decision for whoever is up. Returns false when nobody is waiting. */
 export function autoAct(g: Game): boolean {
   const w = waiting(g); if (!w) return false;
+  if (g.skill === 'easy' && g.players[w.player].seat === 'ai' && w.kind !== 'prompt') return easyAct(g, w.player, w.kind);
   if (w.kind === 'prompt') { answer(g, pickAnswer(g, g.pending!)); return true; }
   if (w.kind === 'attack') { declareAttack(g, planAttack(g, w.player)); return true; } if (w.kind === 'block') { declareBlocks(g, w.player, planBlocks(g, w.player)); return true; }
   for (const r of rank(g, w.player)) { if (r.action.a === 'pass' || r.score < 1.5) break; if (doAction(g, w.player, r.action).ok) return true; }
