@@ -1,8 +1,9 @@
-// Puts a number on cards, boards and effects.
+// Puts a number on cards, boards and effects. The scale is roughly "how much mana is this worth".
 import { isHarmful } from '../game.ts';
 import {
   amountOf,
   canAttack,
+  countLands,
   faceOf,
   isType,
   manaValueOf,
@@ -10,8 +11,9 @@ import {
   opponents,
   permanents,
   statsOf,
+  sum,
 } from '../state.ts';
-import type { Card, Effect, Game, Static } from '../types.ts';
+import type { Card, Effect, Filter, Game, Static, Who } from '../types.ts';
 
 export const KEYWORD_VALUE: Record<string, number> = {
   flying: 2,
@@ -32,116 +34,120 @@ export const KEYWORD_VALUE: Record<string, number> = {
 };
 
 export function cardValue(game: Game, card: Card): number {
-  const face = faceOf(card);
-  let v = 0;
-  const script = face.script;
+  const { script, loyalty } = faceOf(card);
+  let value = 0;
   if (isType(card, 'Creature')) {
-    const stats = statsOf(game, card);
-    v += stats.power * 1.1 + stats.toughness * 0.7;
-    for (const k of stats.keywords)
-      v +=
-        (KEYWORD_VALUE[k] ?? 0) *
-        (k === 'flying' || k === 'double strike' ? Math.max(1, stats.power / 4) : 1);
-  } else v += manaValueOf(card) * 0.9;
-  if (isType(card, 'Land')) v += 1.5;
-  if (script.mana.length && !isType(card, 'Land')) v += 2;
-  v +=
+    const { power, toughness, keywords } = statsOf(game, card);
+    value += power * 1.1 + toughness * 0.7;
+    for (const keyword of keywords) {
+      // Evasion and extra strikes are worth more on something big.
+      const scales = keyword === 'flying' || keyword === 'double strike';
+      value += (KEYWORD_VALUE[keyword] ?? 0) * (scales ? Math.max(1, power / 4) : 1);
+    }
+  } else value += manaValueOf(card) * 0.9;
+  if (isType(card, 'Land')) value += 1.5;
+  else if (script.mana.length) value += 2;
+  value +=
     script.triggers.length * 1.4 +
     script.activated.length * 0.6 +
     script.statics.length * 0.9 +
     script.unread.length * 0.7;
-  if (card.commander) v += 3;
-  if (face.loyalty) v += (card.counters.loyalty ?? 0) * 0.7;
-  return v;
+  if (card.commander) value += 3;
+  if (loyalty) value += (card.counters.loyalty ?? 0) * 0.7;
+  return value;
 }
-
-export const boardPower = (game: Game, playerId: number) =>
-  game.players[playerId].battlefield.reduce(
-    (a, id) => a + (isType(game.cards[id], 'Creature') ? statsOf(game, game.cards[id]).power : 0),
-    0,
-  );
 
 export function boardThreat(game: Game, playerId: number): number {
-  return (
-    game.players[playerId].battlefield.reduce(
-      (a, id) => a + (isType(game.cards[id], 'Land') ? 0 : cardValue(game, game.cards[id])),
-      0,
-    ) +
-    Math.max(0, game.players[playerId].life) * 0.12
+  const { battlefield, life } = game.players[playerId];
+  const cards = sum(battlefield, (id) =>
+    isType(game.cards[id], 'Land') ? 0 : cardValue(game, game.cards[id]),
   );
+  return cards + Math.max(0, life) * 0.12;
 }
 
-/** How good is this position for player p? Used to compare simulated futures. */
+const WON = 120;
+
+/** How good is this position for a player? Used to compare simulated futures. */
 export function evaluate(game: Game, playerId: number): number {
   const player = game.players[playerId];
-  if (player.lost) return -120;
-  if (game.over && game.winner === playerId) return 120;
-  const players = game.players.filter((rival) => rival.id !== playerId);
+  if (player.lost) return -WON;
+  if (game.over && game.winner === playerId) return WON;
   const mine =
     boardThreat(game, playerId) +
     player.hand.length * 1.6 +
-    game.players[playerId].battlefield.filter((id) => isType(game.cards[id], 'Land')).length * 1.1 +
+    countLands(game, playerId) * 1.1 +
     Math.min(player.life, 40) * 0.35;
-  const theirs = players.map((rival) =>
-    rival.lost
-      ? 0
-      : rival.seat === 'horde'
-        ? boardThreat(game, rival.id) + rival.library.length * 0.5
-        : rival.seat === 'dummy'
-          ? rival.life * 0.5
-          : boardThreat(game, rival.id) + rival.hand.length * 1.2 + rival.life * 0.4,
-  );
-  return (
-    mine -
-    (theirs.reduce((a, b) => a + b, 0) / players.length) * 0.9 +
-    players.filter((rival) => rival.lost).length * 15
-  );
+  const rivals = game.players.filter((rival) => rival.id !== playerId);
+  const theirs = sum(rivals, (rival) => {
+    if (rival.lost) return 0;
+    if (rival.seat === 'dummy') return rival.life * 0.5;
+    if (rival.seat === 'horde') return boardThreat(game, rival.id) + rival.library.length * 0.5;
+    return boardThreat(game, rival.id) + rival.hand.length * 1.2 + rival.life * 0.4;
+  });
+  const beaten = rivals.filter((rival) => rival.lost).length;
+  return mine - (theirs / rivals.length) * 0.9 + beaten * 15;
 }
 
-export function bestOf(game: Game, me: number, f: (c: Card) => boolean) {
-  let b = 0;
+/** The value of the best opposing permanent that fits. */
+export function bestOf(game: Game, me: number, fits: (card: Card) => boolean) {
+  let best = 0;
   for (const card of permanents(game))
-    if (card.controller !== me && f(card)) b = Math.max(b, cardValue(game, card));
-  return b;
+    if (card.controller !== me && fits(card)) best = Math.max(best, cardValue(game, card));
+  return best;
 }
+
+/** For effects that hit everything: what they lose, minus what I lose. */
+function sweepValue(game: Game, me: number, hits: (card: Card) => boolean) {
+  let value = 0;
+  for (const card of permanents(game))
+    if (hits(card)) value += (card.controller === me ? -1.15 : 1) * cardValue(game, card);
+  return value;
+}
+
+/** Good for me, bad for me, or even. */
+const sideOf = (who: Who) => {
+  if (who === 'you' || who === 'target') return 1;
+  return who === 'each' ? 0 : -1;
+};
+
+/** How much of a card's value is gone once this happens to it. */
+const REMOVAL_WORTH = { destroy: 1, exile: 1, tuck: 1, bounce: 0.45, tap: 0.2, steal: 1.8 };
+
+export const totalWorth = (game: Game, effects: Effect[], me: number, sourceId: number, x = 0) =>
+  sum(effects, (effect) => effectWorth(game, effect, me, sourceId, x));
 
 export function effectWorth(game: Game, effect: Effect, me: number, sourceId: number, x = 0): number {
-  const card = game.cards[sourceId];
-  const item = { x } as never;
-  const n =
+  const source = game.cards[sourceId];
+  const item = { x } as never; // enough of a stack item for amounts that use X
+  const amount =
     'amount' in effect && typeof effect.amount === 'object'
-      ? amountOf(game, effect.amount, me, card, item)
+      ? amountOf(game, effect.amount, me, source, item)
       : 0;
-  const side = (w: unknown) => (w === 'you' ? 1 : w === 'each' ? 0 : w === 'target' ? 1 : -1);
+  const rivals = opponents(game, me);
   switch (effect.op) {
     case 'draw':
-      return side('who' in effect && effect.who) * n * 2.4;
+      return sideOf(effect.who) * amount * 2.4;
     case 'gain':
-      return side(effect.who) * n * 0.3;
+      return sideOf(effect.who) * amount * 0.3;
     case 'lose':
-      return -side(effect.who) * n * 0.35 * (effect.who === 'eachOpponent' ? opponents(game, me).length : 1);
-    case 'discard':
-      return effect.who === 'you'
-        ? -1.5 * n
-        : 1.8 *
-            n *
-            (effect.who === 'eachOpponent'
-              ? opponents(game, me).filter((player) => player.hand.length).length
-              : 1);
+      return -sideOf(effect.who) * amount * 0.35 * (effect.who === 'eachOpponent' ? rivals.length : 1);
+    case 'discard': {
+      if (effect.who === 'you') return -1.5 * amount;
+      const withCards = rivals.filter((rival) => rival.hand.length).length;
+      return 1.8 * amount * (effect.who === 'eachOpponent' ? withCards : 1);
+    }
     case 'scry':
     case 'surveil':
-      return 0.6 * n;
+      return 0.6 * amount;
     case 'mill':
       return 0.1;
     case 'playerCounter':
-      return (effect.kind === 'poison' ? -side(effect.who) * 2 : side(effect.who)) * n;
-    case 'token':
-      return effect.who === 'you'
-        ? n *
-            (effect.token.power !== undefined
-              ? effect.token.power * 1.1 + (effect.token.toughness ?? 0) * 0.7 + effect.token.keywords.length
-              : 1.6)
-        : 0;
+      return (effect.kind === 'poison' ? -sideOf(effect.who) * 2 : sideOf(effect.who)) * amount;
+    case 'token': {
+      if (effect.who !== 'you') return 0;
+      const { power, toughness = 0, keywords } = effect.token;
+      return amount * (power !== undefined ? power * 1.1 + toughness * 0.7 + keywords.length : 1.6);
+    }
     case 'search':
       return effect.destination === 'battlefield' ? 4 : 4.5;
     case 'returnFromGraveyard':
@@ -149,80 +155,35 @@ export function effectWorth(game: Game, effect: Effect, me: number, sourceId: nu
     case 'fromHand':
       return 6;
     case 'sacrifice':
-      return effect.who === 'eachOpponent' ? 3 * opponents(game, me).length : effect.who === 'you' ? -2.5 : 3;
-    case 'damage': {
-      if (effect.to.sel === 'who')
-        return effect.to.who === 'eachOpponent'
-          ? n * 0.5 * opponents(game, me).length
-          : effect.to.who === 'you'
-            ? -n * 0.3
-            : n * 0.4;
-      if (effect.to.sel === 'all') {
-        const filter = effect.to.filter;
-        let s = 0;
-        for (const other of permanents(game))
-          if (
-            matches(game, other, filter, me, sourceId) &&
-            isType(other, 'Creature') &&
-            statsOf(game, other).toughness - other.damage <= n
-          )
-            s += (other.controller === me ? -1.15 : 1) * cardValue(game, other);
-        return s;
-      }
-      if (effect.to.sel === 'target') {
-        const filter = effect.to.spec.filter;
-        const kill = filter
-          ? bestOf(
-              game,
-              me,
-              (other) =>
-                matches(game, other, filter, me, sourceId) &&
-                isType(other, 'Creature') &&
-                statsOf(game, other).toughness - other.damage <= n,
-            )
-          : 0;
-        const face = effect.to.spec.players
-          ? opponents(game, me).some((player) => player.life <= n && player.seat !== 'horde')
-            ? 60
-            : n * 0.45
-          : 0;
-        return Math.max(kill, face);
-      }
-      return 0;
-    }
+      if (effect.who === 'eachOpponent') return 3 * rivals.length;
+      return effect.who === 'you' ? -2.5 : 3;
+    case 'damage':
+      return damageWorth(game, effect, amount, me, sourceId);
     case 'destroy':
     case 'exile':
     case 'bounce':
     case 'steal':
     case 'tuck':
     case 'tap': {
-      const m = effect.op === 'bounce' ? 0.45 : effect.op === 'tap' ? 0.2 : effect.op === 'steal' ? 1.8 : 1;
-      if (effect.to.sel === 'all') {
-        const filter = effect.to.filter;
-        let s = 0;
-        for (const other of permanents(game))
-          if (matches(game, other, filter, me, sourceId))
-            s += (other.controller === me ? -1.15 : 1) * cardValue(game, other);
-        return s * m;
-      }
-      if (effect.to.sel === 'target') {
-        const filter = effect.to.spec.filter ?? {};
-        return bestOf(game, me, (other) => matches(game, other, filter, me, sourceId)) * m;
-      }
+      const share = REMOVAL_WORTH[effect.op];
+      const { to } = effect;
+      const hits = (filter: Filter) => (card: Card) => matches(game, card, filter, me, sourceId);
+      if (to.sel === 'all') return sweepValue(game, me, hits(to.filter)) * share;
+      if (to.sel === 'target') return bestOf(game, me, hits(to.spec.filter ?? {})) * share;
       return 0;
     }
     case 'pump': {
       if (isHarmful(effect)) return effect.to.sel === 'target' ? 2 : 3;
-      const now = game.phase === 'main1' && game.active === me;
-      const mine = permanents(game).filter((other) => other.controller === me && canAttack(game, other));
-      return now && mine.length
-        ? (effect.to.sel === 'all' ? mine.length : 1) *
-            (amountOf(game, effect.power, me, card, item) * 0.7 + effect.keywords.length * 0.8)
-        : 0;
+      const beforeCombat = game.phase === 'main1' && game.active === me;
+      const attackers = permanents(game).filter((card) => card.controller === me && canAttack(game, card));
+      if (!beforeCombat || !attackers.length) return 0;
+      const power = amountOf(game, effect.power, me, source, item);
+      return (effect.to.sel === 'all' ? attackers.length : 1) * (power * 0.7 + effect.keywords.length * 0.8);
     }
     case 'counters':
-      return effect.kind === '+1/+1' ? n * 1.6 : 0.5;
+      return effect.kind === '+1/+1' ? amount * 1.6 : 0.5;
     case 'fight':
+    case 'attach':
       return 3;
     case 'win':
       return 500;
@@ -234,16 +195,10 @@ export function effectWorth(game: Game, effect: Effect, me: number, sourceId: nu
       return 1.5;
     case 'mana':
       return 0;
-    case 'attach':
-      return 3;
     case 'may':
-      return effect.effects.reduce((a, inner) => a + effectWorth(game, inner, me, sourceId, x), 0);
+      return totalWorth(game, effect.effects, me, sourceId, x);
     case 'modal':
-      return Math.max(
-        ...effect.modes.map((m) =>
-          m.effects.reduce((a, inner) => a + effectWorth(game, inner, me, sourceId, x), 0),
-        ),
-      );
+      return Math.max(...effect.modes.map((mode) => totalWorth(game, mode.effects, me, sourceId, x)));
     case 'manual':
       return 1;
     default:
@@ -251,8 +206,39 @@ export function effectWorth(game: Game, effect: Effect, me: number, sourceId: nu
   }
 }
 
-export const weakensCreature = (ss: Static[]) =>
-  ss.some(
+function damageWorth(
+  game: Game,
+  { to }: Extract<Effect, { op: 'damage' }>,
+  amount: number,
+  me: number,
+  sourceId: number,
+): number {
+  const rivals = opponents(game, me);
+  const kills = (filter: Filter) => (card: Card) =>
+    matches(game, card, filter, me, sourceId) &&
+    isType(card, 'Creature') &&
+    statsOf(game, card).toughness - card.damage <= amount;
+  switch (to.sel) {
+    case 'who':
+      if (to.who === 'eachOpponent') return amount * 0.5 * rivals.length;
+      return to.who === 'you' ? -amount * 0.3 : amount * 0.4;
+    case 'all':
+      return sweepValue(game, me, kills(to.filter));
+    case 'target': {
+      const { filter, players } = to.spec;
+      const bestKill = filter ? bestOf(game, me, kills(filter)) : 0;
+      const wins = rivals.some((rival) => rival.life <= amount && rival.seat !== 'horde');
+      const toFace = players ? (wins ? 60 : amount * 0.45) : 0;
+      return Math.max(bestKill, toFace);
+    }
+    default:
+      return 0;
+  }
+}
+
+/** Auras and effects you'd put on an opponent's creature, not your own. */
+export const weakensCreature = (abilities: Static[]) =>
+  abilities.some(
     (ability) =>
       ability.kind === 'anthem' && (ability.negative?.[1] || ability.keywords.includes('pacified')),
   );

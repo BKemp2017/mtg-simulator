@@ -13,10 +13,11 @@ import {
   manaCostOf,
   playLand,
 } from '../game.ts';
+import type { Verdict } from '../game.ts';
 import { manaAvailable, manaSources, planMana } from '../mana.ts';
-import { countMatching, faceOf, hasKeyword, isType, nameOf } from '../state.ts';
-import type { Activated, Card, Game, Target } from '../types.ts';
-import { KEYWORD_VALUE, bestOf, effectWorth, weakensCreature } from './values.ts';
+import { countLands, countMatching, faceOf, hasKeyword, isType, nameOf, sum } from '../state.ts';
+import type { Activated, Card, Effect, Face, Game, Target } from '../types.ts';
+import { KEYWORD_VALUE, bestOf, totalWorth, weakensCreature } from './values.ts';
 
 export type Action =
   | { type: 'land'; id: number; face: number }
@@ -32,254 +33,338 @@ export interface Ranked {
   why: string;
 }
 
-export const describe = (game: Game, action: Action): string =>
-  action.type === 'attack' || action.type === 'block'
-    ? action.label
-    : action.type === 'land'
-      ? `Play ${getDef(game.cards[action.id].def).faces[action.face].name}`
-      : action.type === 'cast'
-        ? `Cast ${getDef(game.cards[action.id].def).faces[action.face].name}${action.x ? ` with X = ${action.x}` : ''}`
-        : action.type === 'use'
-          ? `Use ${nameOf(game, action.id)}${faceOf(game.cards[action.id]).script.activated[action.ability].label ? ` (${faceOf(game.cards[action.id]).script.activated[action.ability].label})` : "'s ability"}`
-          : game.phase === 'main1'
-            ? 'Go to combat'
-            : 'End your turn';
-
-export function doAction(game: Game, playerId: number, action: Action) {
-  return action.type === 'land'
-    ? playLand(game, playerId, action.id, action.face)
-    : action.type === 'cast'
-      ? cast(game, playerId, action.id, { face: action.face, x: action.x })
-      : action.type === 'use'
-        ? activate(game, playerId, action.id, action.ability, action.x)
-        : (action.type === 'attack'
-            ? declareAttack(game, action.attacks)
-            : action.type === 'block'
-              ? declareBlocks(game, playerId, action.blocks)
-              : endMainPhase(game),
-          { ok: true as const });
+export function describe(game: Game, action: Action): string {
+  switch (action.type) {
+    case 'attack':
+    case 'block':
+      return action.label;
+    case 'land':
+      return `Play ${getDef(game.cards[action.id].def).faces[action.face].name}`;
+    case 'cast': {
+      const { name } = getDef(game.cards[action.id].def).faces[action.face];
+      return `Cast ${name}${action.x ? ` with X = ${action.x}` : ''}`;
+    }
+    case 'use': {
+      const { label } = faceOf(game.cards[action.id]).script.activated[action.ability];
+      return `Use ${nameOf(game, action.id)}${label ? ` (${label})` : "'s ability"}`;
+    }
+    case 'pass':
+      return game.phase === 'main1' ? 'Go to combat' : 'End your turn';
+  }
 }
 
+export function doAction(game: Game, playerId: number, action: Action): Verdict {
+  switch (action.type) {
+    case 'land':
+      return playLand(game, playerId, action.id, action.face);
+    case 'cast':
+      return cast(game, playerId, action.id, { face: action.face, x: action.x });
+    case 'use':
+      return activate(game, playerId, action.id, action.ability, action.x);
+    case 'attack':
+      declareAttack(game, action.attacks);
+      break;
+    case 'block':
+      declareBlocks(game, playerId, action.blocks);
+      break;
+    case 'pass':
+      endMainPhase(game);
+      break;
+  }
+  return { ok: true };
+}
+
+/** Double-faced cards that let you choose a side count as two options. */
 const facesOf = (card: Card) => (getDef(card.def).layout === 'modal_dfc' ? [0, 1] : [0]);
+
+/** What the player has to work with. It's the same for every option, so it's worked out once. */
+interface Situation {
+  game: Game;
+  playerId: number;
+  mana: number;
+  lands: number;
+}
 
 export function rankActions(game: Game, playerId: number): Ranked[] {
   const player = game.players[playerId];
-  const out: Ranked[] = [
+  const situation: Situation = {
+    game,
+    playerId,
+    mana: manaAvailable(game, playerId),
+    lands: countLands(game, playerId),
+  };
+  const ranked: Ranked[] = [
     { action: { type: 'pass' }, score: 1, why: 'Nothing else here is worth the mana right now.' },
   ];
-  const mana = manaAvailable(game, playerId);
-  const landsOut = player.battlefield.filter((id) => isType(game.cards[id], 'Land')).length;
-  const pool = [...player.hand, ...player.command];
   for (const id of player.hand)
     for (const face of facesOf(game.cards[id]))
-      if (canPlayLand(game, playerId, id, face).ok) {
-        const cardFace = getDef(game.cards[id].def).faces[face];
-        const have = new Set(manaSources(game, playerId).flatMap((source) => source.colors));
-        const cols = new Set(
-          cardFace.script.mana
-            .flatMap((ability) => ability.units.flat())
-            .flatMap((c) => (c === 'ID' || c === 'OPP' ? player.identity : [c])),
-        );
-        const news = [...cols].filter((c) => c !== 'C' && !have.has(c));
-        const tapped =
-          !!cardFace.script.enters.tapped &&
-          !(
-            typeof cardFace.script.enters.unless === 'object' &&
-            countMatching(game, cardFace.script.enters.unless.count, playerId) >=
-              (cardFace.script.enters.unless.min ?? 0)
-          );
-        const wantNow = pool.some((h) => {
-          const card = game.cards[h];
-          const v = costValue(manaCostOf(game, playerId, card));
-          return !isType(card, 'Land') && v === mana + 1;
-        });
-        const fetch = cardFace.script.activated.some((ability) =>
-          ability.effects.some((effect) => effect.op === 'search'),
-        );
-        const s =
-          60 +
-          news.length * 3 +
-          cols.size * 0.6 +
-          (tapped ? (wantNow ? -5 : 2.5) : wantNow ? 2 : 0) +
-          (fetch ? 1.5 : 0) +
-          (cardFace.supertypes.includes('Basic') ? -0.4 : 0) -
-          (face ? 4 : 0);
-        out.push({
-          action: { type: 'land', id, face },
-          score: s,
-          why: `${news.length ? `You don't have ${news.map(colorName).join(' or ')} mana yet, and this gives it to you. ` : ''}${tapped && !wantNow ? "It enters tapped, so play it on a turn when you don't need the mana. " : wantNow && !tapped ? 'It gives you mana right away for something in your hand. ' : ''}Playing a land every turn matters more than almost anything early on.`,
-        });
-      }
-  for (const id of pool)
+      if (canPlayLand(game, playerId, id, face).ok) ranked.push(rateLand(situation, id, face));
+
+  for (const id of [...player.hand, ...player.command])
     for (const face of facesOf(game.cards[id])) {
-      const card = game.cards[id];
-      const cardFace = getDef(card.def).faces[face];
-      if (cardFace.types.includes('Land')) continue;
-      let x = 0;
-      if (cardFace.cost.includes('X')) {
-        while (x < 20 && planMana(game, playerId, manaCostOf(game, playerId, card, face), x + 1)) x++;
-        if (!x) continue;
-      }
-      if (!canCast(game, playerId, id, face, x).ok) continue;
-      const script = cardFace.script;
-      const mv = costValue(manaCostOf(game, playerId, card, face)) + x;
-      let s = 0;
-      let why = '';
-      const etb = script.triggers
-        .filter((trigger) => trigger.on === 'enters' && trigger.subject === 'self')
-        .reduce(
-          (a, trigger) =>
-            a + trigger.effects.reduce((b, effect) => b + effectWorth(game, effect, playerId, id, x), 0),
-          0,
-        );
-      if (cardFace.types.includes('Creature')) {
-        s =
-          (cardFace.power ?? 0) * 1.1 +
-          (cardFace.toughness ?? 0) * 0.7 +
-          script.keywords.reduce((a, k) => a + (KEYWORD_VALUE[k] ?? 0), 0) +
-          etb +
-          (script.triggers.length + script.statics.length) * 1.3 +
-          2;
-        why =
-          etb > 2
-            ? 'You get its enters effect right away, and a body on the board. '
-            : `A ${cardFace.powerToughness} body puts pressure on the table. `;
-        if (card.commander) {
-          s += 4;
-          const tax = 2 * (player.timesCast[id] ?? 0);
-          why = tax
-            ? `Your commander is your engine, even with ${tax} extra tax. `
-            : 'Your deck is built around your commander, so get it out when you can. ';
-        }
-        if (script.mana.length) {
-          s += landsOut < 5 ? 5 : 0;
-          why = 'It makes mana, so your bigger cards arrive sooner. ';
-        }
-      } else if (script.mana.length) {
-        s = landsOut < 6 ? 11 - mv : 4;
-        why = 'Mana first: it pays you back every turn after this one. ';
-      } else if (cardFace.types.includes('Instant') || cardFace.types.includes('Sorcery')) {
-        s =
-          script.spell.reduce((a, inner) => a + effectWorth(game, inner, playerId, id, x), 0) -
-          (script.additionalCost ? 2 : 0);
-        const effect = script.spell[0];
-        const kills = script.spell.some((inner) =>
-          ['destroy', 'exile', 'damage', 'steal'].includes(inner.op),
-        );
-        if (kills && s < (cardFace.types.includes('Instant') ? 6 : 4.5)) s = -1;
-        why = kills
-          ? script.spell.some((inner) => 'to' in inner && (inner.to as { sel: string }).sel === 'all')
-            ? 'They have more to lose than you do, so clearing the board helps you. '
-            : "There's a real threat worth removing. "
-          : effect?.op === 'draw' || effect?.op === 'scry'
-            ? 'More cards means more options, and your mana would go unused otherwise. '
-            : effect?.op === 'search'
-              ? effect.destination === 'battlefield'
-                ? 'Extra land puts you ahead of everyone else. '
-                : 'You get to pick the exact card you need. '
-              : 'Good value at this point in the game. ';
-        if (script.spell.every((inner) => inner.op === 'counter')) s = -1;
-        if (script.spell.every((inner) => inner.op === 'pump')) s -= 1.5;
-        if (script.spell.every((inner) => inner.op === 'manual')) s = 3;
-      } else if (cardFace.subtypes.includes('Equipment')) {
-        const any = player.battlefield.some((q) => isType(game.cards[q], 'Creature'));
-        s = any ? 4.5 : 1.5;
-        why = 'You have a creature that can use it. ';
-      } else {
-        s =
-          3.5 +
-          etb +
-          script.triggers.reduce(
-            (a, trigger) =>
-              a +
-              Math.max(
-                0,
-                trigger.effects.reduce((b, effect) => b + effectWorth(game, effect, playerId, id), 0),
-              ) *
-                0.6,
-            0,
-          ) +
-          script.statics.length * 1.5 +
-          (cardFace.loyalty ?? 0) * 0.7;
-        why = 'It keeps giving you value every turn, so earlier is better. ';
-        if (script.enchant) {
-          s = weakensCreature(script.statics)
-            ? bestOf(game, playerId, (other) => isType(other, 'Creature'))
-            : 3;
-          why = weakensCreature(script.statics)
-            ? 'It shuts down their best creature. '
-            : 'It makes one of your creatures a real threat. ';
-        }
-      }
-      if (s > 0) {
-        s += mv * 0.8;
-        if (mv >= mana - 1 && mv > 1)
-          why += `It uses ${mv >= mana ? 'all' : 'nearly all'} of your mana, so nothing goes to waste.`;
-      }
-      out.push({ action: { type: 'cast', id, face, x }, score: s, why: why.trim() });
+      const choice = rateCast(situation, id, face);
+      if (choice) ranked.push(choice);
     }
+
   for (const id of [...player.battlefield, ...player.hand]) {
     const card = game.cards[id];
-    for (const { a: ability, i } of abilitiesOf(game, card)) {
-      if (!canActivate(game, playerId, id, i).ok) continue;
-      const r = rateUse(game, playerId, card, ability);
-      if (r.s > 0) out.push({ action: { type: 'use', id, ability: i, x: 0 }, score: r.s, why: r.why });
+    for (const { ability, index } of abilitiesOf(game, card)) {
+      if (!canActivate(game, playerId, id, index).ok) continue;
+      const { score, why } = rateUse(situation, card, ability);
+      if (score > 0) ranked.push({ action: { type: 'use', id, ability: index, x: 0 }, score, why });
     }
   }
-  return out.sort((a, b) => b.score - a.score);
+  return ranked.sort((a, b) => b.score - a.score);
 }
 
-export const colorName = (c: string) =>
-  ({ W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green', C: 'colorless' })[c] ?? c;
+const COLOR_NAMES: Record<string, string> = {
+  W: 'white',
+  U: 'blue',
+  B: 'black',
+  R: 'red',
+  G: 'green',
+  C: 'colorless',
+};
+const colorName = (color: string) => COLOR_NAMES[color] ?? color;
 
-function rateUse(game: Game, playerId: number, card: Card, ability: Activated): { s: number; why: string } {
-  const no = { s: -1, why: '' };
-  const effect = ability.effects[0];
-  const mv = costValue(ability.cost.mana);
-  if (ability.label === 'Equip') {
-    if (game.phase !== 'main1') return no;
-    const cur = card.attached !== null ? game.cards[card.attached] : null;
-    const cards = game.players[playerId].battlefield
-      .map((i) => game.cards[i])
-      .filter((other) => isType(other, 'Creature') && !hasKeyword(game, other, 'shroud'));
-    if (!cards.length) return no;
-    if (cur && cur.controller === playerId) return no;
-    return { s: 7 - mv * 0.5, why: 'Equip before combat so the bonus counts this turn.' };
+function rateLand({ game, playerId, mana }: Situation, id: number, faceIndex: number): Ranked {
+  const player = game.players[playerId];
+  const { script, supertypes } = getDef(game.cards[id].def).faces[faceIndex];
+  const have = new Set(manaSources(game, playerId).flatMap((source) => source.colors));
+  const makes = new Set(
+    script.mana
+      .flatMap((ability) => ability.units.flat())
+      .flatMap((color) => (color === 'ID' || color === 'OPP' ? player.identity : [color])),
+  );
+  const newColors = [...makes].filter((color) => color !== 'C' && !have.has(color));
+  const { tapped, unless } = script.enters;
+  const conditionMet =
+    typeof unless === 'object' && countMatching(game, unless.count, playerId) >= (unless.min ?? 0);
+  const entersTapped = !!tapped && !conditionMet;
+  // One more mana this turn would let me cast something I can't cast yet.
+  const wantNow = [...player.hand, ...player.command].some((other) => {
+    const card = game.cards[other];
+    return !isType(card, 'Land') && costValue(manaCostOf(game, playerId, card)) === mana + 1;
+  });
+  const canFetch = script.activated.some((ability) =>
+    ability.effects.some((effect) => effect.op === 'search'),
+  );
+  const score =
+    60 +
+    newColors.length * 3 +
+    makes.size * 0.6 +
+    (entersTapped ? (wantNow ? -5 : 2.5) : wantNow ? 2 : 0) +
+    (canFetch ? 1.5 : 0) +
+    (supertypes.includes('Basic') ? -0.4 : 0) -
+    (faceIndex ? 4 : 0);
+
+  const reasons: string[] = [];
+  if (newColors.length)
+    reasons.push(
+      `You don't have ${newColors.map(colorName).join(' or ')} mana yet, and this gives it to you.`,
+    );
+  if (entersTapped && !wantNow)
+    reasons.push("It enters tapped, so play it on a turn when you don't need the mana.");
+  else if (wantNow && !entersTapped) reasons.push('It gives you mana right away for something in your hand.');
+  reasons.push('Playing a land every turn matters more than almost anything early on.');
+  return { action: { type: 'land', id, face: faceIndex }, score, why: reasons.join(' ') };
+}
+
+interface Rating {
+  score: number;
+  why: string;
+}
+
+/** Null if the card can't be cast right now. */
+function rateCast(situation: Situation, id: number, faceIndex: number): Ranked | null {
+  const { game, playerId, mana } = situation;
+  const card = game.cards[id];
+  const face = getDef(card.def).faces[faceIndex];
+  if (face.types.includes('Land')) return null;
+  const cost = manaCostOf(game, playerId, card, faceIndex);
+  let x = 0;
+  if (face.cost.includes('X')) {
+    while (x < 20 && planMana(game, playerId, cost, x + 1)) x++;
+    if (!x) return null;
   }
-  if (ability.label === 'Cycle') {
-    const lands = game.players[playerId].battlefield.filter((i) => isType(game.cards[i], 'Land')).length;
-    return isType(card, 'Land') && lands >= 5 && game.phase === 'main2'
-      ? { s: 2, why: 'You have enough lands, so trade this one for a fresh card.' }
-      : no;
+  if (!canCast(game, playerId, id, faceIndex, x).ok) return null;
+
+  const price = costValue(cost) + x;
+  const spell: SpellOption = { ...situation, card, face, price, x };
+  let { score, why } = rateSpell(spell);
+  if (score > 0) {
+    score += price * 0.8;
+    if (price >= mana - 1 && price > 1)
+      why += ` It uses ${price >= mana ? 'all' : 'nearly all'} of your mana, so nothing goes to waste.`;
   }
-  if (effect?.op === 'crew') return no;
-  if (card.usedAbilities.filter((u) => faceOf(card).script.activated[u] === ability).length >= 1) return no;
-  const w = ability.effects.reduce((s, inner) => s + effectWorth(game, inner, playerId, card.id), 0);
-  if (ability.cost.loyalty !== undefined)
+  return { action: { type: 'cast', id, face: faceIndex, x }, score, why };
+}
+
+interface SpellOption extends Situation {
+  card: Card;
+  face: Face;
+  price: number;
+  x: number;
+}
+
+function rateSpell(spell: SpellOption): Rating {
+  const { types, subtypes, script } = spell.face;
+  if (types.includes('Creature')) return rateCreature(spell);
+  if (script.mana.length)
     return {
-      s: 12 + w + ability.cost.loyalty * 0.5,
+      score: spell.lands < 6 ? 11 - spell.price : 4,
+      why: 'Mana first: it pays you back every turn after this one.',
+    };
+  if (types.includes('Instant') || types.includes('Sorcery')) return rateInstantOrSorcery(spell);
+  if (subtypes.includes('Equipment')) {
+    const { game, playerId } = spell;
+    const hasCreature = game.players[playerId].battlefield.some((id) => isType(game.cards[id], 'Creature'));
+    return { score: hasCreature ? 4.5 : 1.5, why: 'You have a creature that can use it.' };
+  }
+  return ratePermanent(spell);
+}
+
+/** What happens the moment it arrives. */
+const arrivalWorth = ({ game, playerId, card, face, x }: SpellOption) =>
+  sum(
+    face.script.triggers.filter((trigger) => trigger.on === 'enters' && trigger.subject === 'self'),
+    (trigger) => totalWorth(game, trigger.effects, playerId, card.id, x),
+  );
+
+function rateCreature(spell: SpellOption): Rating {
+  const { game, playerId, card, face, lands } = spell;
+  const { script } = face;
+  const arrival = arrivalWorth(spell);
+  let score =
+    (face.power ?? 0) * 1.1 +
+    (face.toughness ?? 0) * 0.7 +
+    sum(script.keywords, (keyword) => KEYWORD_VALUE[keyword] ?? 0) +
+    arrival +
+    (script.triggers.length + script.statics.length) * 1.3 +
+    2;
+  let why =
+    arrival > 2
+      ? 'You get its enters effect right away, and a body on the board.'
+      : `A ${face.powerToughness} body puts pressure on the table.`;
+  if (card.commander) {
+    score += 4;
+    const tax = 2 * (game.players[playerId].timesCast[card.id] ?? 0);
+    why = tax
+      ? `Your commander is your engine, even with ${tax} extra tax.`
+      : 'Your deck is built around your commander, so get it out when you can.';
+  }
+  if (script.mana.length) {
+    score += lands < 5 ? 5 : 0;
+    why = 'It makes mana, so your bigger cards arrive sooner.';
+  }
+  return { score, why };
+}
+
+const REMOVAL = ['destroy', 'exile', 'damage', 'steal'];
+
+function rateInstantOrSorcery({ game, playerId, card, face, x }: SpellOption): Rating {
+  const effects = face.script.spell;
+  const every = (op: Effect['op']) => effects.every((effect) => effect.op === op);
+  const isRemoval = effects.some((effect) => REMOVAL.includes(effect.op));
+  const worthSpending = face.types.includes('Instant') ? 6 : 4.5;
+
+  let score = totalWorth(game, effects, playerId, card.id, x) - (face.script.additionalCost ? 2 : 0);
+  if (isRemoval && score < worthSpending) score = -1; // save it for a better target
+  if (every('counter')) score = -1; // there's nothing to counter in your own main phase
+  if (every('pump')) score -= 1.5;
+  if (every('manual')) score = 3;
+  return { score, why: whyThisSpell(effects, isRemoval) };
+}
+
+function whyThisSpell(effects: Effect[], isRemoval: boolean): string {
+  if (isRemoval) {
+    const hitsEverything = effects.some((effect) => 'to' in effect && effect.to.sel === 'all');
+    return hitsEverything
+      ? 'They have more to lose than you do, so clearing the board helps you.'
+      : "There's a real threat worth removing.";
+  }
+  const first = effects[0];
+  if (first?.op === 'draw' || first?.op === 'scry')
+    return 'More cards means more options, and your mana would go unused otherwise.';
+  if (first?.op === 'search')
+    return first.destination === 'battlefield'
+      ? 'Extra land puts you ahead of everyone else.'
+      : 'You get to pick the exact card you need.';
+  return 'Good value at this point in the game.';
+}
+
+/** Artifacts, enchantments and planeswalkers. */
+function ratePermanent(spell: SpellOption): Rating {
+  const { game, playerId, card, face } = spell;
+  const { script, loyalty = 0 } = face;
+  if (script.enchant) {
+    if (!weakensCreature(script.statics))
+      return { score: 3, why: 'It makes one of your creatures a real threat.' };
+    const bestCreature = bestOf(game, playerId, (other) => isType(other, 'Creature'));
+    return { score: bestCreature, why: 'It shuts down their best creature.' };
+  }
+  const triggers = sum(
+    script.triggers,
+    (trigger) => Math.max(0, totalWorth(game, trigger.effects, playerId, card.id)) * 0.6,
+  );
+  const score = 3.5 + arrivalWorth(spell) + triggers + script.statics.length * 1.5 + loyalty * 0.7;
+  return { score, why: 'It keeps giving you value every turn, so earlier is better.' };
+}
+
+const NOT_NOW: Rating = { score: -1, why: '' };
+/** Tokens that exist to be cashed in, so giving one up costs nothing extra. */
+const MEANT_TO_BE_SACRIFICED = ['Clue', 'Food', 'Blood'];
+
+/** Rates using an ability of something already on the table (or cycling a card in hand). */
+function rateUse(situation: Situation, card: Card, ability: Activated): Rating {
+  const { game, playerId } = situation;
+  const { cost, effects } = ability;
+  const price = costValue(cost.mana);
+  const every = (op: Effect['op']) => effects.every((effect) => effect.op === op);
+  const some = (op: Effect['op']) => effects.some((effect) => effect.op === op);
+
+  if (ability.label === 'Equip') return rateEquip(situation, card, price);
+  if (ability.label === 'Cycle') {
+    const spareLand = isType(card, 'Land') && situation.lands >= 5 && game.phase === 'main2';
+    return spareLand
+      ? { score: 2, why: 'You have enough lands, so trade this one for a fresh card.' }
+      : NOT_NOW;
+  }
+  if (effects[0]?.op === 'crew') return NOT_NOW;
+  const { script, subtypes } = faceOf(card);
+  if (card.usedAbilities.some((used) => script.activated[used] === ability)) return NOT_NOW;
+
+  const worth = totalWorth(game, effects, playerId, card.id);
+  if (cost.loyalty !== undefined)
+    return {
+      score: 12 + worth + cost.loyalty * 0.5,
       why: 'Planeswalker abilities cost no mana, so use one every turn.',
     };
-  if (ability.effects.some((inner) => inner.op === 'search') && ability.cost.sacrificeSelf)
-    return { s: 50, why: 'Crack it now: you get the land you need, and your deck gets one land thinner.' };
-  if (
-    ability.cost.sacrifice ||
-    (ability.cost.sacrificeSelf && !faceOf(card).subtypes.some((s) => ['Clue', 'Food', 'Blood'].includes(s)))
-  )
-    return w > 9 ? { s: w - 5, why: 'The effect is worth more than what you give up.' } : no;
-  if (ability.effects.every((inner) => inner.op === 'pump')) {
-    if (game.phase !== 'main1') return no;
+  if (some('search') && cost.sacrificeSelf)
     return {
-      s: w - mv * 0.3 > 1 ? 2 + w * 0.3 : -1,
-      why: 'You have spare mana, so make the attack hit harder.',
+      score: 50,
+      why: 'Crack it now: you get the land you need, and your deck gets one land thinner.',
     };
+  const losesItself = cost.sacrificeSelf && !subtypes.some((type) => MEANT_TO_BE_SACRIFICED.includes(type));
+  if (cost.sacrifice || losesItself)
+    return worth > 9 ? { score: worth - 5, why: 'The effect is worth more than what you give up.' } : NOT_NOW;
+  if (every('pump')) {
+    if (game.phase !== 'main1' || worth - price * 0.3 <= 1) return NOT_NOW;
+    return { score: 2 + worth * 0.3, why: 'You have spare mana, so make the attack hit harder.' };
   }
-  const s =
-    w -
-    (ability.cost.life ?? 0) * 0.5 +
-    (mv === 0 ? 2 : 0) -
-    (ability.cost.tap && isType(card, 'Creature') ? 1 : 0);
-  return s > 1.2 && !ability.effects.some((inner) => inner.op === 'manual')
-    ? { s: 2 + s * 0.7, why: "It's extra value from mana you'd otherwise leave unused." }
-    : no;
+  const score =
+    worth - (cost.life ?? 0) * 0.5 + (price === 0 ? 2 : 0) - (cost.tap && isType(card, 'Creature') ? 1 : 0);
+  if (score <= 1.2 || some('manual')) return NOT_NOW;
+  return { score: 2 + score * 0.7, why: "It's extra value from mana you'd otherwise leave unused." };
+}
+
+function rateEquip({ game, playerId }: Situation, card: Card, price: number): Rating {
+  if (game.phase !== 'main1') return NOT_NOW;
+  const holder = card.attached !== null ? game.cards[card.attached] : null;
+  if (holder?.controller === playerId) return NOT_NOW;
+  const hasSomeoneToEquip = game.players[playerId].battlefield
+    .map((id) => game.cards[id])
+    .some((other) => isType(other, 'Creature') && !hasKeyword(game, other, 'shroud'));
+  if (!hasSomeoneToEquip) return NOT_NOW;
+  return { score: 7 - price * 0.5, why: 'Equip before combat so the bonus counts this turn.' };
 }

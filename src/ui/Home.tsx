@@ -155,7 +155,7 @@ export function Home({
   const issues = useMemo(() => (deck ? checkDeck(deck) : []), [deck]);
   const power = useMemo(() => (deck ? bracketOf(deck) : null), [deck]);
   const auto = useMemo(() => (deck ? automation(deck) : null), [deck]);
-  const total = deck ? deck.commanders.length + deck.rows.reduce((a, r) => a + r.n, 0) : 0;
+  const total = deck ? deck.commanders.length + deck.rows.reduce((a, r) => a + r.count, 0) : 0;
 
   const start = async () => {
     if (!deck) return;
@@ -374,7 +374,7 @@ export function Home({
                 <section key={s}>
                   <h3>
                     {s === 'Sorcery' ? 'Sorceries' : `${s}s`}{' '}
-                    <span className="dim">{rows.reduce((a, r) => a + r.n, 0)}</span>
+                    <span className="dim">{rows.reduce((a, r) => a + r.count, 0)}</span>
                   </h3>
                   <div className="grid">
                     {rows.map((r) => (
@@ -385,7 +385,7 @@ export function Home({
                         onClick={() => openArt(getDef(r.def).name)}
                       >
                         <CardImage def={r.def} />
-                        {r.n > 1 && <em>×{r.n}</em>}
+                        {r.count > 1 && <em>×{r.count}</em>}
                       </button>
                     ))}
                   </div>
@@ -566,8 +566,8 @@ function Curve({ deck }: { deck: Deck }) {
   let lands = 0;
   for (const r of deck.rows) {
     const definition = getDef(r.def);
-    if (definition.faces[0].types.includes('Land')) lands += r.n;
-    else c[Math.min(7, Math.floor(definition.manaValue))] += r.n;
+    if (definition.faces[0].types.includes('Land')) lands += r.count;
+    else c[Math.min(7, Math.floor(definition.manaValue))] += r.count;
   }
   const m = Math.max(1, ...c);
   return (

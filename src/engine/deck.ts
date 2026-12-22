@@ -4,7 +4,7 @@ import { getDef } from './cards.ts';
 import rules from '../data/rules.json' with { type: 'json' };
 
 export interface Entry {
-  n: number;
+  count: number;
   name: string;
   set?: string;
   num?: string;
@@ -64,8 +64,8 @@ export function parseList(text: string): ParsedList {
       (entry) => entry.name.toLowerCase() === name.toLowerCase() && !!entry.commander === cmd,
     );
     const n = match[1] ? +match[1] : 1;
-    if (had) had.n += n;
-    else entries.push({ n, name, set, num, commander: cmd || undefined });
+    if (had) had.count += n;
+    else entries.push({ count: n, name, set, num, commander: cmd || undefined });
   }
   return { entries, bad };
 }
@@ -92,7 +92,7 @@ const pairs = (a: CardDef, b: CardDef) => {
 
 export interface DeckRow {
   def: string;
-  n: number;
+  count: number;
 }
 export interface Deck {
   id: string;
@@ -113,7 +113,7 @@ export function guessCommander(
   const marked = entries.filter((x) => x.e.commander);
   if (marked.length) return marked.map((x) => x.card.id).slice(0, 2);
   const first = entries[0];
-  if (first && first.e.n === 1 && canCommand(get(first.card))) {
+  if (first && first.e.count === 1 && canCommand(get(first.card))) {
     const s = entries[1];
     if (s && canCommand(get(s.card)) && pairs(get(first.card), get(s.card)))
       return [first.card.id, s.card.id];
@@ -123,7 +123,9 @@ export function guessCommander(
   const need = new Set(entries.flatMap((x) => x.card.color_identity ?? []));
   const c = entries.filter(
     (x) =>
-      x.e.n === 1 && canCommand(get(x.card)) && [...need].every((q) => x.card.color_identity?.includes(q)),
+      x.e.count === 1 &&
+      canCommand(get(x.card)) &&
+      [...need].every((q) => x.card.color_identity?.includes(q)),
   );
   return c.length ? [c[0].card.id] : [];
 }
@@ -157,7 +159,7 @@ export function checkDeck(deck: Deck): Issue[] {
   const out: Issue[] = [];
   const cmd = deck.commanders.map(getDef);
   const id = new Set(cmd.flatMap((definition) => definition.identity));
-  const total = deck.commanders.length + deck.rows.reduce((a, r) => a + r.n, 0);
+  const total = deck.commanders.length + deck.rows.reduce((a, r) => a + r.count, 0);
   if (!cmd.length)
     out.push({
       level: 'error',
@@ -175,10 +177,10 @@ export function checkDeck(deck: Deck): Issue[] {
     });
   for (const r of deck.rows) {
     const definition = getDef(r.def);
-    if (r.n > 1 && !anyNumber(definition))
+    if (r.count > 1 && !anyNumber(definition))
       out.push({
         level: 'warn',
-        text: `${r.n} copies of ${definition.name}. You can have only one of each card, except basic lands.`,
+        text: `${r.count} copies of ${definition.name}. You can have only one of each card, except basic lands.`,
       });
     if (cmd.length) {
       const off = definition.identity.filter((x) => !id.has(x));
@@ -199,7 +201,7 @@ export function checkDeck(deck: Deck): Issue[] {
   return out;
 }
 export const deckCards = (deck: Deck): string[] =>
-  deck.rows.flatMap((r) => Array.from({ length: r.n }, () => r.def));
+  deck.rows.flatMap((r) => Array.from({ length: r.count }, () => r.def));
 /** How much of the deck the engine runs by itself. */
 export function automation(deck: Deck): {
   full: number;

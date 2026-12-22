@@ -1694,7 +1694,7 @@ function Popup({
                 ),
               )}
             {mineC &&
-              abilitiesOf(game, card).map(({ a, i }) => (
+              abilitiesOf(game, card).map(({ ability: a, index: i }) => (
                 <Btn
                   key={i}
                   t={a.text.replace(/~/g, nameOf(game, id))}
@@ -1825,7 +1825,7 @@ function Sim({ r, done, pick, mode }: { r: SimResult | null; done: boolean; pick
               ? 'The look-ahead agrees.'
               : `The look-ahead prefers: ${r.rows[0].label}.`}
         </b>{' '}
-        {r.rows[0].n} quick games per option, {r.turns} more turns each{done ? '' : ', still running'}.
+        {r.rows[0].games} quick games per option, {r.turns} more turns each{done ? '' : ', still running'}.
       </p>
       <ul>
         {r.rows.map((x, i) => (
@@ -1835,7 +1835,7 @@ function Sim({ r, done, pick, mode }: { r: SimResult | null; done: boolean; pick
             <small>
               {mode === 'goldfish'
                 ? `${x.dealt.toFixed(1)} damage dealt`
-                : `${x.dealt.toFixed(1)} damage dealt, you end near ${Math.round(x.life)} life${x.dead > 0.01 ? `, lost ${Math.round(x.dead * 100)}%` : ''}`}
+                : `${x.dealt.toFixed(1)} damage dealt, you end near ${Math.round(x.life)} life${x.lost > 0.01 ? `, lost ${Math.round(x.lost * 100)}%` : ''}`}
             </small>
           </li>
         ))}

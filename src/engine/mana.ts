@@ -1,250 +1,300 @@
 // Works out which permanents to tap for a cost, the way a careful player would:
-// colourless and single-colour sources first, painful or one-shot sources last.
-import type { Game, ManaAbility } from './types.ts';
-import { faceOf, hasKeyword, manaAbilityUsable, isType, opponents, statsOf } from './state.ts';
+// colorless and single-color sources first, painful or one-shot sources last.
+import type { Card, Game, ManaAbility } from './types.ts';
+import { faceOf, hasKeyword, isType, manaAbilityUsable, opponents, sum } from './state.ts';
 
+/** One mana that could be made right now. A Sol Ring counts as two of these. */
 interface Unit {
-  src: number;
-  ab: number;
+  /** The card that makes it, or FROM_POOL for mana that's already floating. */
+  source: number;
+  ability: number;
   colors: string[];
+  /** Lower gets tapped first. */
   rank: number;
+  /** Life lost, by color. */
   pain: Record<string, number>;
-  abOf: Record<string, number>;
-  filter: boolean;
-  sac: boolean;
+  /** Which ability makes which color. */
+  abilityFor: Record<string, number>;
+  /** It turns mana into other mana, like a Signet, so something else has to go first. */
+  needsMana: boolean;
+  /** It has to be sacrificed, like a Treasure. */
+  oneShot: boolean;
 }
+const FROM_POOL = -1;
+
 export interface Plan {
-  units: { src: number; ab: number; color: string; pain: number; sac: boolean }[];
-  spare: { src: number; ab: number; color: string }[];
-  pool: string[];
+  units: { source: number; ability: number; color: string; pain: number; oneShot: boolean }[];
+  /** Extra mana that gets made along the way and stays floating. */
+  spare: { source: number; ability: number; color: string }[];
+  fromPool: string[];
   life: number;
 }
 
+/** The colors one mana could be. ID and OPP are explained in parse/costs.ts. */
 export function abilityColors(game: Game, playerId: number, unit: string[]): string[] {
-  if (unit[0] === 'ID')
-    return game.players[playerId].identity.length ? game.players[playerId].identity : ['C'];
-  if (unit[0] === 'OPP') {
-    const s = new Set<string>();
-    for (const player of opponents(game, playerId))
-      for (const id of player.battlefield)
-        if (isType(game.cards[id], 'Land'))
-          for (const ability of faceOf(game.cards[id]).script.mana)
-            for (const u of ability.units)
-              if (u[0].length === 1) u.forEach((c) => s.add(c));
-              else player.identity.forEach((c) => s.add(c));
-    s.delete('C');
-    // Solo modes have no opposing lands, so be generous instead of leaving the card dead.
-    if (
-      !s.size &&
-      opponents(game, playerId).every((player) => player.seat === 'dummy' || player.seat === 'horde')
-    )
-      return game.players[playerId].identity;
-    return [...s];
-  }
-  return unit;
-}
-
-export function manaSources(game: Game, playerId: number, skip?: number): Unit[] {
-  const out: Unit[] = [];
-  for (const id of game.players[playerId].battlefield) {
-    const card = game.cards[id];
-    if (id === skip) continue;
-    const abs = faceOf(card).script.mana;
-    if (!abs.length) continue;
-    const creature = isType(card, 'Creature');
-    const ok = abs
-      .map((ability, i) => ({ a: ability, i }))
-      .filter(
-        ({ a: ability }) =>
-          !(
-            ability.cost.tap &&
-            (card.tapped || (creature && card.summoningSick && !hasKeyword(game, card, 'haste')))
-          ) &&
-          !ability.cost.sacrifice &&
-          !ability.cost.discard &&
-          manaAbilityUsable(game, card, ability),
-      );
-    if (!ok.length) continue;
-    const isFilter = (ability: ManaAbility) => ability.cost.mana.length > 0;
-    const keep = ok.filter(({ a: ability }) => !ability.cost.sacrificeSelf);
-    const best = (keep.length ? keep : ok).reduce((x, y) => (net(y.a) > net(x.a) ? y : x)); // never sacrifice a land that could just tap
-    const base = (isType(card, 'Land') ? 1 : 2) + (creature ? 4 : 0);
-    if (net(best.a) > 1) {
-      const n = net(best.a); // e.g. Sol Ring
-      best.a.units.slice(0, n).forEach((u) => {
-        const cs = abilityColors(game, playerId, u);
-        out.push({
-          src: id,
-          ab: best.i,
-          colors: cs,
-          rank: (cs.includes('C') ? 0 : base) + (best.a.cost.sacrificeSelf ? 9 : 0),
-          pain: {},
-          abOf: Object.fromEntries(cs.map((x) => [x, best.i])),
-          filter: false,
-          sac: !!best.a.cost.sacrificeSelf,
-        });
-      });
-      continue;
-    }
-    const pain: Record<string, number> = {},
-      abOf: Record<string, number> = {};
-    let filter = true,
-      sac = true;
-    for (const { a: ability, i } of ok)
-      for (const u of ability.units)
-        for (const col of abilityColors(game, playerId, u)) {
-          const pn = ability.pain ?? 0;
-          if (!(col in pain) || pn < pain[col]) {
-            pain[col] = pn;
-            abOf[col] = i;
-          }
-          if (!isFilter(ability)) filter = false;
-          if (!ability.cost.sacrificeSelf) sac = false;
-        }
-    const colors = Object.keys(abOf);
-    if (!colors.length) continue;
-    out.push({
-      src: id,
-      ab: ok[0].i,
-      colors,
-      rank:
-        base +
-        colors.length * 0.3 +
-        (filter ? 0.5 : 0) +
-        (sac ? 9 : 0) +
-        (Object.values(pain).every((x) => x > 0) ? 1 : 0),
-      pain,
-      abOf,
-      filter,
-      sac,
-    });
-  }
-  return out.sort((a, b) => a.rank - b.rank);
-}
-const net = (ability: ManaAbility) =>
-  ability.units.length - ability.cost.mana.reduce((s, x) => s + (/^\d+$/.test(x) ? +x : 1), 0);
-
-export function planMana(game: Game, playerId: number, cost: string[], x = 0, skip?: number): Plan | null {
-  const player = game.players[playerId];
-  let generic = 0;
-  const pips: { want: string[]; phy: boolean }[] = [];
-  for (const s of cost) {
-    if (/^\d+$/.test(s)) generic += +s;
-    else if (s === 'S') generic++;
-    else if (s === 'X') generic += x;
-    else if (s.includes('/')) {
-      const o = s.split('/');
-      if (o.includes('P')) pips.push({ want: [o[0]], phy: true });
-      else pips.push({ want: o.filter((c) => c !== '2'), phy: false });
-    } else pips.push({ want: [s], phy: false });
-  }
-  if (!pips.length && !generic) return { units: [], spare: [], pool: [], life: 0 };
-  const units: Unit[] = [];
-  for (const c of ['C', 'W', 'U', 'B', 'R', 'G'] as const)
-    for (let i = 0; i < player.manaPool[c]; i++)
-      units.push({ src: -1, ab: 0, colors: [c], rank: -1, pain: {}, abOf: {}, filter: false, sac: false });
-  units.push(...manaSources(game, playerId, skip));
-  const owner = new Array<number>(units.length).fill(-1); // pip index using the unit
-  const can = (source: Unit, i: number) => pips[i].want.some((c) => source.colors.includes(c));
-  const order = pips
-    .map((_, i) => i)
-    .sort(
-      (a, b) =>
-        units.filter((source) => can(source, a)).length - units.filter((source) => can(source, b)).length,
-    );
-  let life = 0;
-  const paid = new Set<number>();
-  for (const i of order) {
-    const seen = new Set<number>();
-    const tryPip = (j: number): boolean => {
-      for (let k = 0; k < units.length; k++) {
-        if (seen.has(k) || !can(units[k], j)) continue;
-        seen.add(k);
-        if (owner[k] < 0 || tryPip(owner[k])) {
-          owner[k] = j;
-          return true;
-        }
+  const { identity } = game.players[playerId];
+  if (unit[0] === 'ID') return identity.length ? identity : ['C'];
+  if (unit[0] !== 'OPP') return unit;
+  const rivals = opponents(game, playerId);
+  const colors = new Set<string>();
+  for (const rival of rivals)
+    for (const id of rival.battlefield) {
+      if (!isType(game.cards[id], 'Land')) continue;
+      for (const made of faceOf(game.cards[id]).script.mana.flatMap((ability) => ability.units)) {
+        const isPlainColor = made[0].length === 1;
+        for (const color of isPlainColor ? made : rival.identity) colors.add(color);
       }
-      return false;
-    };
-    if (!tryPip(i)) {
-      if (pips[i].phy && player.life > life + 2) {
-        life += 2;
-        paid.add(i);
-      } else return null;
     }
-  }
-  const usedSrc = new Set(
-    units.filter((source, k) => owner[k] >= 0 && source.src >= 0).map((source) => source.src),
+  colors.delete('C');
+  // Solo modes have no opposing lands, so be generous instead of leaving the card dead.
+  const solo = rivals.every((rival) => rival.seat === 'dummy' || rival.seat === 'horde');
+  return !colors.size && solo ? identity : [...colors];
+}
+
+/** How much mana an ability makes, after paying for itself. */
+const netMana = (ability: ManaAbility) =>
+  ability.units.length - sum(ability.cost.mana, (symbol) => (/^\d+$/.test(symbol) ? +symbol : 1));
+
+/** Can it make mana right now, without giving up another card? */
+function isAvailable(game: Game, card: Card, ability: ManaAbility): boolean {
+  const { cost } = ability;
+  const tooNew = isType(card, 'Creature') && card.summoningSick && !hasKeyword(game, card, 'haste');
+  if (cost.tap && (card.tapped || tooNew)) return false;
+  return !cost.sacrifice && !cost.discard && manaAbilityUsable(game, card, ability);
+}
+
+/** Everything a player could tap for mana, best to use first. */
+export function manaSources(game: Game, playerId: number, skip?: number): Unit[] {
+  return game.players[playerId].battlefield
+    .filter((id) => id !== skip)
+    .flatMap((id) => unitsFrom(game, playerId, game.cards[id]))
+    .sort((a, b) => a.rank - b.rank);
+}
+
+interface IndexedAbility {
+  ability: ManaAbility;
+  index: number;
+}
+
+function unitsFrom(game: Game, playerId: number, card: Card): Unit[] {
+  const available: IndexedAbility[] = faceOf(card)
+    .script.mana.map((ability, index) => ({ ability, index }))
+    .filter(({ ability }) => isAvailable(game, card, ability));
+  if (!available.length) return [];
+  // Creatures might be needed for combat, so lands and rocks go first.
+  const baseRank = (isType(card, 'Land') ? 1 : 2) + (isType(card, 'Creature') ? 4 : 0);
+
+  // Never sacrifice a land that could just tap.
+  const reusable = available.filter(({ ability }) => !ability.cost.sacrificeSelf);
+  const best = (reusable.length ? reusable : available).reduce((a, b) =>
+    netMana(b.ability) > netMana(a.ability) ? b : a,
   );
-  const free = units
-    .map((source, k) => k)
-    .filter((k) => owner[k] < 0)
-    .sort(
-      (a, b) =>
-        (usedSrc.has(units[b].src) ? 1 : 0) - (usedSrc.has(units[a].src) ? 1 : 0) ||
-        units[a].rank - units[b].rank,
-    );
-  if (free.length < generic) return null;
-  const chosen = new Set<number>(free.slice(0, generic));
-  const plan: Plan = { units: [], spare: [], pool: [], life };
-  const pick = (source: Unit, want?: string[]) => {
-    const o = want ? source.colors.filter((c) => want.includes(c)) : source.colors.slice();
-    return o.sort((a, b) => (source.pain[a] ?? 0) - (source.pain[b] ?? 0) || (a === 'C' ? -1 : 0))[0];
-  };
-  const tapped = new Set<number>();
-  let real = 0,
-    filt = 0;
-  units.forEach((source, k) => {
-    if (owner[k] < 0 && !chosen.has(k)) return;
-    const color = pick(source, owner[k] >= 0 ? pips[owner[k]].want : undefined);
-    if (source.src < 0) {
-      plan.pool.push(color);
-      real++;
-      return;
-    }
-    if (source.filter) filt++;
-    else real++;
-    tapped.add(source.src);
-    plan.units.push({
-      src: source.src,
-      ab: source.abOf[color] ?? source.ab,
-      color,
-      pain: source.pain[color] ?? 0,
-      sac: source.sac,
-    });
+  if (netMana(best.ability) > 1) return bigSource(game, playerId, card, best, baseRank);
+
+  const unit = singleSource(game, playerId, card, available, baseRank);
+  return unit ? [unit] : [];
+}
+
+/** Something that makes two or more at once, like Sol Ring. */
+function bigSource(
+  game: Game,
+  playerId: number,
+  card: Card,
+  { ability, index }: IndexedAbility,
+  baseRank: number,
+): Unit[] {
+  const oneShot = !!ability.cost.sacrificeSelf;
+  return ability.units.slice(0, netMana(ability)).map((made) => {
+    const colors = abilityColors(game, playerId, made);
+    return {
+      source: card.id,
+      ability: index,
+      colors,
+      rank: (colors.includes('C') ? 0 : baseRank) + (oneShot ? 9 : 0),
+      pain: {},
+      abilityFor: Object.fromEntries(colors.map((color) => [color, index])),
+      needsMana: false,
+      oneShot,
+    };
   });
-  if (filt && !real) {
-    // a Signet needs another mana to turn on, and gives one back
-    const feed = units.findIndex(
-      (unit, k) => owner[k] < 0 && !chosen.has(k) && !unit.filter && unit.src >= 0 && !tapped.has(unit.src),
-    );
-    if (feed < 0) return null;
-    const source = units[feed],
-      c = pick(source);
-    tapped.add(source.src);
-    plan.units.push({
-      src: source.src,
-      ab: source.abOf[c] ?? source.ab,
-      color: c,
-      pain: source.pain[c] ?? 0,
-      sac: source.sac,
-    });
-    chosen.add(feed);
-    const sig = units.find((unit, k) => unit.filter && (owner[k] >= 0 || chosen.has(k)))!;
-    plan.spare.push({
-      src: sig.src,
-      ab: sig.ab,
-      color: sig.colors.find((q) => q !== plan.units.find((z) => z.src === sig.src)?.color) ?? sig.colors[0],
-    });
+}
+
+/** Something that makes one mana, perhaps in different ways: a painland, a Signet, a Treasure. */
+function singleSource(
+  game: Game,
+  playerId: number,
+  card: Card,
+  available: IndexedAbility[],
+  baseRank: number,
+): Unit | null {
+  const pain: Record<string, number> = {};
+  const abilityFor: Record<string, number> = {};
+  let needsMana = true;
+  let oneShot = true;
+  for (const { ability, index } of available)
+    for (const color of ability.units.flatMap((made) => abilityColors(game, playerId, made))) {
+      const hurts = ability.pain ?? 0;
+      if (!(color in pain) || hurts < pain[color]) {
+        pain[color] = hurts;
+        abilityFor[color] = index;
+      }
+      if (!ability.cost.mana.length) needsMana = false;
+      if (!ability.cost.sacrificeSelf) oneShot = false;
+    }
+  const colors = Object.keys(abilityFor);
+  if (!colors.length) return null;
+  const alwaysHurts = Object.values(pain).every((life) => life > 0);
+  const rank =
+    baseRank + colors.length * 0.3 + (needsMana ? 0.5 : 0) + (oneShot ? 9 : 0) + (alwaysHurts ? 1 : 0);
+  return {
+    source: card.id,
+    ability: available[0].index,
+    colors,
+    rank,
+    pain,
+    abilityFor,
+    needsMana,
+    oneShot,
+  };
+}
+
+/** One colored symbol in a cost, and the colors that can pay for it. */
+interface Pip {
+  colors: string[];
+  /** Phyrexian mana, which can be paid with 2 life instead. */
+  orLife: boolean;
+}
+
+function readCost(cost: string[], x: number): { generic: number; pips: Pip[] } {
+  let generic = 0;
+  const pips: Pip[] = [];
+  for (const symbol of cost) {
+    if (/^\d+$/.test(symbol)) generic += +symbol;
+    else if (symbol === 'S') generic++;
+    else if (symbol === 'X') generic += x;
+    else if (symbol.includes('/')) {
+      const parts = symbol.split('/');
+      if (parts.includes('P')) pips.push({ colors: [parts[0]], orLife: true });
+      else pips.push({ colors: parts.filter((part) => part !== '2'), orLife: false });
+    } else pips.push({ colors: [symbol], orLife: false });
   }
-  units.forEach((source, k) => {
-    if (source.src >= 0 && tapped.has(source.src) && owner[k] < 0 && !chosen.has(k))
-      plan.spare.push({ src: source.src, ab: source.ab, color: source.colors[0] });
+  return { generic, pips };
+}
+
+const floatingMana = (game: Game, playerId: number): Unit[] =>
+  (['C', 'W', 'U', 'B', 'R', 'G'] as const).flatMap((color) =>
+    Array.from({ length: game.players[playerId].manaPool[color] }, () => ({
+      source: FROM_POOL,
+      ability: 0,
+      colors: [color],
+      rank: -1,
+      pain: {},
+      abilityFor: {},
+      needsMana: false,
+      oneShot: false,
+    })),
+  );
+
+const canPay = (unit: Unit, pip: Pip) => pip.colors.some((color) => unit.colors.includes(color));
+
+/**
+ * Gives every colored symbol its own mana. If a source is taken, it looks for another way to pay the
+ * symbol that took it, so a dual land is never wasted on a color something else could make.
+ * Returns which pip each unit pays for, or null if it can't be done.
+ */
+function payPips(pips: Pip[], units: Unit[], lifeTotal: number): { paysFor: number[]; life: number } | null {
+  const NOTHING = -1;
+  const paysFor = units.map(() => NOTHING);
+  const choices = (pip: Pip) => units.filter((unit) => canPay(unit, pip)).length;
+  const hardestFirst = pips.map((_, i) => i).sort((a, b) => choices(pips[a]) - choices(pips[b]));
+  let life = 0;
+  for (const pip of hardestFirst) {
+    const tried = new Set<number>();
+    const findMana = (wanted: number): boolean =>
+      units.some((unit, i) => {
+        if (tried.has(i) || !canPay(unit, pips[wanted])) return false;
+        tried.add(i);
+        const isFree = paysFor[i] === NOTHING || findMana(paysFor[i]);
+        if (isFree) paysFor[i] = wanted;
+        return isFree;
+      });
+    if (findMana(pip)) continue;
+    if (!pips[pip].orLife || lifeTotal <= life + 2) return null;
+    life += 2;
+  }
+  return { paysFor, life };
+}
+
+/** The least painful color a unit can make, preferring colorless when it doesn't matter. */
+function pickColor(unit: Unit, wanted?: string[]): string {
+  const colors = wanted ? unit.colors.filter((color) => wanted.includes(color)) : [...unit.colors];
+  const painOf = (color: string) => unit.pain[color] ?? 0;
+  return colors.sort((a, b) => painOf(a) - painOf(b) || (a === 'C' ? -1 : 0))[0];
+}
+
+/** How to pay a cost, or null if it can't be paid. Changes nothing. */
+export function planMana(game: Game, playerId: number, cost: string[], x = 0, skip?: number): Plan | null {
+  const { generic, pips } = readCost(cost, x);
+  const plan: Plan = { units: [], spare: [], fromPool: [], life: 0 };
+  if (!pips.length && !generic) return plan;
+  const units = [...floatingMana(game, playerId), ...manaSources(game, playerId, skip)];
+  const paid = payPips(pips, units, game.players[playerId].life);
+  if (!paid) return null;
+  const { paysFor } = paid;
+  plan.life = paid.life;
+
+  // Generic costs take whatever is left, starting with cards that are being tapped anyway.
+  const alreadyTapping = new Set(units.filter((unit, i) => paysFor[i] >= 0).map((unit) => unit.source));
+  alreadyTapping.delete(FROM_POOL);
+  const isTapping = (i: number) => (alreadyTapping.has(units[i].source) ? 1 : 0);
+  const free = units
+    .map((_, i) => i)
+    .filter((i) => paysFor[i] < 0)
+    .sort((a, b) => isTapping(b) - isTapping(a) || units[a].rank - units[b].rank);
+  if (free.length < generic) return null;
+  const forGeneric = new Set(free.slice(0, generic));
+  const isUsed = (i: number) => paysFor[i] >= 0 || forGeneric.has(i);
+
+  const tapped = new Set<number>();
+  const tap = (unit: Unit, color: string) => {
+    tapped.add(unit.source);
+    plan.units.push({
+      source: unit.source,
+      ability: unit.abilityFor[color] ?? unit.ability,
+      color,
+      pain: unit.pain[color] ?? 0,
+      oneShot: unit.oneShot,
+    });
+  };
+  units.forEach((unit, i) => {
+    if (!isUsed(i)) return;
+    const color = pickColor(unit, paysFor[i] >= 0 ? pips[paysFor[i]].colors : undefined);
+    if (unit.source === FROM_POOL) plan.fromPool.push(color);
+    else tap(unit, color);
+  });
+
+  // A Signet needs another mana to turn on, and gives one back.
+  const used = units.filter((_, i) => isUsed(i));
+  if (used.length && used.every((unit) => unit.needsMana)) {
+    const starter = units.findIndex(
+      (unit, i) => !isUsed(i) && !unit.needsMana && unit.source !== FROM_POOL && !tapped.has(unit.source),
+    );
+    if (starter < 0) return null;
+    tap(units[starter], pickColor(units[starter]));
+    forGeneric.add(starter);
+    const signet = used[0];
+    const spentColor = plan.units.find((unit) => unit.source === signet.source)?.color;
+    const otherColor = signet.colors.find((color) => color !== spentColor) ?? signet.colors[0];
+    plan.spare.push({ source: signet.source, ability: signet.ability, color: otherColor });
+  }
+  // Tapping a Sol Ring for one mana leaves the other one floating.
+  units.forEach((unit, i) => {
+    if (unit.source !== FROM_POOL && tapped.has(unit.source) && !isUsed(i))
+      plan.spare.push({ source: unit.source, ability: unit.ability, color: unit.colors[0] });
   });
   return plan;
 }
+
 export const manaAvailable = (game: Game, playerId: number) =>
   manaSources(game, playerId).length +
-  Object.values(game.players[playerId].manaPool).reduce((a, b) => a + b, 0);
-export { statsOf };
+  sum(Object.values(game.players[playerId].manaPool), (amount) => amount);

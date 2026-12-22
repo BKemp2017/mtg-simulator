@@ -1,155 +1,148 @@
 // Answers the questions the game asks: targets, discards, mulligans, modes.
-import { faceOf, isType, manaValueOf, nameOf, permanents, statsOf } from '../state.ts';
-import type { Answer, Effect, Game, Prompt, Target } from '../types.ts';
-import { boardThreat, cardValue, effectWorth } from './values.ts';
-
-function scoreTarget(game: Game, prompt: Prompt, target: Target): number {
-  const me = prompt.player;
-  if (target.kind === 'stack') {
-    const item = game.stack.find((entry) => entry.id === target.id)!;
-    return (item.controller === me ? -10 : 5) + manaValueOf(game.cards[item.card]);
-  }
-  if (target.kind === 'player') {
-    const player = game.players[target.id];
-    if (prompt.intent === 'harm') {
-      if (target.id === me) return -50;
-      const amt = prompt.amount ?? 0;
-      return amt >= player.life && player.seat !== 'horde'
-        ? 100
-        : 2.5 +
-            amt * 0.35 +
-            boardThreat(game, target.id) * 0.03 +
-            (player.seat === 'dummy' || player.seat === 'horde' ? 3 : 0);
-    }
-    return target.id === me ? 5 : -5;
-  }
-  const card = game.cards[target.id];
-  const v = cardValue(game, card);
-  const mine = card.controller === me;
-  if (prompt.op === 'returnFromGraveyard') return v;
-  if (prompt.op === 'pick') return isType(card, 'Creature') ? statsOf(game, card).power : 0;
-  if (prompt.op === 'attach')
-    return mine
-      ? (card.commander ? 6 : 0) +
-          v +
-          (card.attacking ? 1 : 0) -
-          (permanents(game).some((other) => other.attached === card.id) ? 3 : 0)
-      : isHarmfulAura(game, prompt)
-        ? v
-        : -v;
-  if (prompt.intent === 'harm') {
-    if (mine) return -v - 5;
-    if (prompt.op === 'damage' && isType(card, 'Creature')) {
-      const left = statsOf(game, card).toughness - card.damage;
-      return (prompt.amount ?? 0) >= left ? v + 3 : v * 0.15;
-    }
-    if (prompt.op === 'tap' && card.tapped) return -1;
-    return v;
-  }
-  if (prompt.op === 'untap') return mine && card.tapped ? v : 0;
-  return mine ? v + (card.attacking ? 3 : 0) : -v;
-}
-
-const isHarmfulAura = (game: Game, prompt: Prompt) =>
-  prompt.source !== undefined &&
-  faceOf(game.cards[prompt.source]).script.statics.some(
-    (ability) =>
-      ability.kind === 'anthem' && (ability.negative?.[1] || ability.keywords.includes('pacified')),
-  );
-
-const keepValue = (game: Game, me: number, id: number) => {
-  const card = game.cards[id];
-  const lands = game.players[me].battlefield.filter((x) => isType(game.cards[x], 'Land')).length;
-  const inHand = game.players[me].hand.filter((x) => isType(game.cards[x], 'Land')).length;
-  if (isType(card, 'Land')) return lands + inHand < 6 ? 9 - lands * 0.5 : 2;
-  return (
-    Math.min(manaValueOf(card), 7) * 0.8 +
-    2 -
-    (manaValueOf(card) > lands + 4 ? 3 : 0) +
-    (card.zone === 'battlefield' ? cardValue(game, card) : 0)
-  );
-};
-
-export function goodHand(game: Game, playerId: number): boolean {
-  const h = game.players[playerId].hand;
-  const l = h.filter((id) => isType(game.cards[id], 'Land')).length;
-  return (
-    (l >= 2 &&
-      l <= 5 &&
-      h.some((id) => !isType(game.cards[id], 'Land') && manaValueOf(game.cards[id]) <= 4)) ||
-    game.players[playerId].mulligans >= 2
-  );
-}
+import { countLands, faceOf, isType, manaValueOf, nameOf, permanents, statsOf } from '../state.ts';
+import type { Answer, Game, Prompt, Target } from '../types.ts';
+import { boardThreat, cardValue, totalWorth, weakensCreature } from './values.ts';
 
 export function pickAnswer(game: Game, prompt: Prompt): Answer {
-  const targets = prompt.options ?? [];
+  const options = prompt.options ?? [];
+  const me = prompt.player;
   switch (prompt.kind) {
     case 'mulligan':
-      return { yes: goodHand(game, prompt.player) };
+      return { yes: isGoodHand(game, me) };
     case 'respond':
-      return {};
     case 'manual':
       return {};
     case 'yesno':
-      return { yes: prompt.op !== 'shock' || game.players[prompt.player].life > 12 };
-    case 'mode': {
-      const item = game.stack.at(-1);
-      const effect = item?.effects.find((inner) => inner.op === 'modal') as
-        Extract<Effect, { op: 'modal' }> | undefined;
-      let best = 0,
-        bs = -1e9;
-      (prompt.modes ?? []).forEach((t, i) => {
-        const e = effect?.modes.find((x) => x.text.replace(/~/g, nameOf(game, item!.card)) === t);
-        const s = e
-          ? e.effects.reduce((a, inner) => a + effectWorth(game, inner, prompt.player, item!.card), 0)
-          : 0;
-        if (s > bs) {
-          bs = s;
-          best = i;
-        }
-      });
-      return { mode: best };
-    }
+      return { yes: prompt.op !== 'shock' || game.players[me].life > 12 };
+    case 'mode':
+      return { mode: bestMode(game, prompt) };
     case 'scry':
-      return {
-        targets: targets.filter((target) => {
-          const card = game.cards[target.id];
-          const lands = game.players[prompt.player].battlefield.filter((x) =>
-            isType(game.cards[x], 'Land'),
-          ).length;
-          return isType(card, 'Land')
-            ? lands >= 6
-            : manaValueOf(card) > lands + 3 || (lands < 3 && manaValueOf(card) > 4);
-        }),
-      };
-    default: {
-      if (prompt.intent === 'lose')
-        return {
-          targets: targets
-            .slice()
-            .sort((a, b) => keepValue(game, prompt.player, a.id) - keepValue(game, prompt.player, b.id))
-            .slice(0, prompt.min),
-        };
-      if (prompt.intent === 'keep') {
-        const f =
-          prompt.op === 'fromHand'
-            ? (target: Target) => cardValue(game, game.cards[target.id]) + manaValueOf(game.cards[target.id])
-            : (target: Target) =>
-                keepValue(game, prompt.player, target.id) + cardValue(game, game.cards[target.id]) * 0.3;
-        return {
-          targets: targets
-            .slice()
-            .sort((a, b) => f(b) - f(a))
-            .slice(0, prompt.max),
-        };
-      }
-      const r = targets
-        .map((target) => ({ t: target, s: scoreTarget(game, prompt, target) }))
-        .sort((a, b) => b.s - a.s);
-      const pos = r.filter((x) => x.s > 0);
-      let k = Math.max(prompt.min, Math.min(prompt.max, pos.length));
-      if (prompt.op === 'damage' && prompt.amount && prompt.max > 3) k = Math.max(1, Math.min(k, 1));
-      return { targets: r.slice(0, k).map((x) => x.t) };
+      return { targets: options.filter((option) => isDeadDraw(game, me, option.id)) };
+  }
+  if (prompt.intent === 'lose') {
+    const worth = (option: Target) => keepValue(game, me, option.id);
+    return { targets: [...options].sort((a, b) => worth(a) - worth(b)).slice(0, prompt.min) };
+  }
+  if (prompt.intent === 'keep') {
+    const worth = ({ id }: Target) => {
+      const card = game.cards[id];
+      return prompt.op === 'fromHand'
+        ? cardValue(game, card) + manaValueOf(card)
+        : keepValue(game, me, id) + cardValue(game, card) * 0.3;
+    };
+    return { targets: [...options].sort((a, b) => worth(b) - worth(a)).slice(0, prompt.max) };
+  }
+  return { targets: bestTargets(game, prompt, options) };
+}
+
+function bestTargets(game: Game, prompt: Prompt, options: Target[]): Target[] {
+  const scored = options
+    .map((target) => ({ target, score: scoreTarget(game, prompt, target) }))
+    .sort((a, b) => b.score - a.score);
+  const worthwhile = scored.filter(({ score }) => score > 0).length;
+  // Damage that can be split up goes on one target, so it's sure to kill something.
+  const splitsDamage = prompt.op === 'damage' && prompt.amount && prompt.max > 3;
+  const count = splitsDamage ? 1 : Math.max(prompt.min, Math.min(prompt.max, worthwhile));
+  return scored.slice(0, count).map(({ target }) => target);
+}
+
+function scoreTarget(game: Game, prompt: Prompt, target: Target): number {
+  const me = prompt.player;
+  switch (target.kind) {
+    case 'stack': {
+      const item = game.stack.find((entry) => entry.id === target.id)!;
+      return (item.controller === me ? -10 : 5) + manaValueOf(game.cards[item.card]);
+    }
+    case 'player':
+      return scorePlayer(game, prompt, target.id);
+    case 'card':
+      return scoreCard(game, prompt, target.id);
+  }
+}
+
+function scorePlayer(game: Game, prompt: Prompt, playerId: number): number {
+  const isMe = playerId === prompt.player;
+  if (prompt.intent !== 'harm') return isMe ? 5 : -5;
+  if (isMe) return -50;
+  const player = game.players[playerId];
+  const amount = prompt.amount ?? 0;
+  if (amount >= player.life && player.seat !== 'horde') return 100;
+  const soloBonus = player.seat === 'dummy' || player.seat === 'horde' ? 3 : 0;
+  return 2.5 + amount * 0.35 + boardThreat(game, playerId) * 0.03 + soloBonus;
+}
+
+function scoreCard(game: Game, prompt: Prompt, id: number): number {
+  const card = game.cards[id];
+  const value = cardValue(game, card);
+  const mine = card.controller === prompt.player;
+  switch (prompt.op) {
+    case 'returnFromGraveyard':
+      return value;
+    case 'pick':
+      return isType(card, 'Creature') ? statsOf(game, card).power : 0;
+    case 'attach': {
+      if (!mine) return isHarmfulAura(game, prompt) ? value : -value;
+      const alreadyEquipped = permanents(game).some((other) => other.attached === card.id);
+      return (card.commander ? 6 : 0) + value + (card.attacking ? 1 : 0) - (alreadyEquipped ? 3 : 0);
     }
   }
+  if (prompt.intent === 'harm') {
+    if (mine) return -value - 5;
+    if (prompt.op === 'damage' && isType(card, 'Creature')) {
+      const kills = (prompt.amount ?? 0) >= statsOf(game, card).toughness - card.damage;
+      return kills ? value + 3 : value * 0.15;
+    }
+    if (prompt.op === 'tap' && card.tapped) return -1;
+    return value;
+  }
+  if (prompt.op === 'untap') return mine && card.tapped ? value : 0;
+  return mine ? value + (card.attacking ? 3 : 0) : -value;
+}
+
+const isHarmfulAura = (game: Game, prompt: Prompt) =>
+  prompt.source !== undefined && weakensCreature(faceOf(game.cards[prompt.source]).script.statics);
+
+/** How much I'd like to hold on to a card, when something has to go. */
+function keepValue(game: Game, me: number, id: number): number {
+  const card = game.cards[id];
+  const lands = countLands(game, me);
+  if (isType(card, 'Land')) {
+    const inHand = game.players[me].hand.filter((other) => isType(game.cards[other], 'Land')).length;
+    return lands + inHand < 6 ? 9 - lands * 0.5 : 2;
+  }
+  const manaValue = manaValueOf(card);
+  const tooExpensive = manaValue > lands + 4 ? 3 : 0;
+  const inPlay = card.zone === 'battlefield' ? cardValue(game, card) : 0;
+  return Math.min(manaValue, 7) * 0.8 + 2 - tooExpensive + inPlay;
+}
+
+/** While scrying: would drawing this do nothing for the next few turns? */
+function isDeadDraw(game: Game, me: number, id: number): boolean {
+  const card = game.cards[id];
+  const lands = countLands(game, me);
+  if (isType(card, 'Land')) return lands >= 6;
+  const manaValue = manaValueOf(card);
+  return manaValue > lands + 3 || (lands < 3 && manaValue > 4);
+}
+
+/** Two to five lands, and something cheap to cast. After two mulligans, anything will do. */
+function isGoodHand(game: Game, playerId: number): boolean {
+  const { hand, mulligans } = game.players[playerId];
+  if (mulligans >= 2) return true;
+  const cards = hand.map((id) => game.cards[id]);
+  const lands = cards.filter((card) => isType(card, 'Land')).length;
+  const hasEarlyPlay = cards.some((card) => !isType(card, 'Land') && manaValueOf(card) <= 4);
+  return lands >= 2 && lands <= 5 && hasEarlyPlay;
+}
+
+function bestMode(game: Game, prompt: Prompt): number {
+  const item = game.stack.at(-1);
+  const modal = item?.effects.find((effect) => effect.op === 'modal');
+  if (!item || !modal) return 0;
+  const name = nameOf(game, item.card);
+  const worth = (prompt.modes ?? []).map((text) => {
+    const mode = modal.modes.find((option) => option.text.replace(/~/g, name) === text);
+    return mode ? totalWorth(game, mode.effects, prompt.player, item.card) : 0;
+  });
+  return Math.max(0, worth.indexOf(Math.max(...worth)));
 }

@@ -106,6 +106,7 @@ export async function quickPlay(): Promise<Setup> {
   const decks = allDecks();
   const deck = await loadDeck(lastDeck(decks));
   if (!deck.commanders.length) throw new Error(`${deck.name} has no commander.`);
-  if (deck.commanders.length + deck.rows.reduce((a, r) => a + r.n, 0) < 40) throw new Error('missing cards');
+  if (deck.commanders.length + deck.rows.reduce((a, r) => a + r.count, 0) < 40)
+    throw new Error('missing cards');
   return buildGame({ deck, mode: lastMode(), level: lastLevel(), decks, foes: lastFoes() });
 }

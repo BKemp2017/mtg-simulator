@@ -26,10 +26,10 @@ export function payMana(game: Game, playerId: number, cost: string[], x = 0, ski
   if (!plan) return false;
   const player = game.players[playerId];
   game.version++;
-  for (const color of plan.pool) player.manaPool[color as 'C']--;
+  for (const color of plan.fromPool) player.manaPool[color as 'C']--;
   player.life -= plan.life;
   const tapped = new Set<number>();
-  for (const { src: source, ab: ability, pain } of plan.units) {
+  for (const { source, ability, pain } of plan.units) {
     if (tapped.has(source)) continue;
     tapped.add(source);
     tapForMana(game, source, ability);

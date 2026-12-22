@@ -5,60 +5,52 @@ import { doAction, rankActions } from './actions.ts';
 import { planAttack, planBlocks } from './combat.ts';
 import { pickAnswer } from './prompts.ts';
 
-/** Beginner play: often leaves mana unused, attacks timidly and forgets to block. */
-function easyAct(game: Game, playerId: number, kind: 'main' | 'attack' | 'block'): boolean {
-  if (kind === 'attack') {
-    declareAttack(
-      game,
-      planAttack(game, playerId).filter(() => random(game) < 0.55),
-    );
-    return true;
-  }
-  if (kind === 'block') {
-    declareBlocks(
-      game,
-      playerId,
-      planBlocks(game, playerId).filter(() => random(game) < 0.6),
-    );
-    return true;
-  }
-  const r = rankActions(game, playerId).filter(
-    (choice) => choice.action.type !== 'pass' && choice.score >= 1.5,
-  );
-  const land = r.find((choice) => choice.action.type === 'land');
-  if (land && doAction(game, playerId, land.action).ok) return true;
-  if (
-    r.length &&
-    random(game) < 0.6 &&
-    doAction(game, playerId, r[Math.floor(random(game) * r.length)].action).ok
-  )
-    return true;
-  endMainPhase(game);
-  return true;
-}
+/** Anything rated lower isn't worth the mana. */
+const WORTH_DOING = 1.5;
 
 /** Make the next decision for whoever is up. Returns false when nobody is waiting. */
 export function autoAct(game: Game): boolean {
-  const w = waiting(game);
-  if (!w) return false;
-  if (game.skill === 'easy' && game.players[w.player].seat === 'ai' && w.kind !== 'prompt')
-    return easyAct(game, w.player, w.kind);
-  if (w.kind === 'prompt') {
-    answer(game, pickAnswer(game, game.pending!));
-    return true;
-  }
-  if (w.kind === 'attack') {
-    declareAttack(game, planAttack(game, w.player));
-    return true;
-  }
-  if (w.kind === 'block') {
-    declareBlocks(game, w.player, planBlocks(game, w.player));
-    return true;
-  }
-  for (const choice of rankActions(game, w.player)) {
-    if (choice.action.type === 'pass' || choice.score < 1.5) break;
-    if (doAction(game, w.player, choice.action).ok) return true;
+  const decision = waiting(game);
+  if (!decision) return false;
+  const { player, kind } = decision;
+  if (kind === 'prompt') answer(game, pickAnswer(game, game.pending!));
+  else if (game.skill === 'easy' && game.players[player].seat === 'ai') playLikeABeginner(game, player, kind);
+  else if (kind === 'attack') declareAttack(game, planAttack(game, player));
+  else if (kind === 'block') declareBlocks(game, player, planBlocks(game, player));
+  else playBestAction(game, player);
+  return true;
+}
+
+function playBestAction(game: Game, playerId: number) {
+  for (const { action, score } of rankActions(game, playerId)) {
+    if (action.type === 'pass' || score < WORTH_DOING) break;
+    if (doAction(game, playerId, action).ok) return;
   }
   endMainPhase(game);
-  return true;
+}
+
+/** Often leaves mana unused, attacks timidly and forgets to block. */
+function playLikeABeginner(game: Game, playerId: number, kind: 'main' | 'attack' | 'block') {
+  const remembers = (chance: number) => random(game) < chance;
+  if (kind === 'attack')
+    return declareAttack(
+      game,
+      planAttack(game, playerId).filter(() => remembers(0.55)),
+    );
+  if (kind === 'block')
+    return declareBlocks(
+      game,
+      playerId,
+      planBlocks(game, playerId).filter(() => remembers(0.6)),
+    );
+  const actions = rankActions(game, playerId)
+    .filter(({ action, score }) => action.type !== 'pass' && score >= WORTH_DOING)
+    .map(({ action }) => action);
+  const land = actions.find((action) => action.type === 'land');
+  if (land && doAction(game, playerId, land).ok) return;
+  if (actions.length && remembers(0.6)) {
+    const anyAction = actions[Math.floor(random(game) * actions.length)];
+    if (doAction(game, playerId, anyAction).ok) return;
+  }
+  endMainPhase(game);
 }

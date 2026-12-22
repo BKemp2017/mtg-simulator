@@ -12,8 +12,9 @@ import {
   opponents,
   permanents,
   statsOf,
+  sum,
 } from '../state.ts';
-import type { Card, Game, Target } from '../types.ts';
+import type { Card, Game, Player, Target } from '../types.ts';
 import { boardThreat, cardValue } from './values.ts';
 
 export interface AttackPlan {
@@ -22,134 +23,161 @@ export interface AttackPlan {
   why: string;
 }
 
+/** One opponent, seen as somewhere to attack. */
+interface Rival {
+  player: Player;
+  blockers: Card[];
+  /** Damage they can't block at all. */
+  open: number;
+  /** How much we'd like to attack them, all else being equal. */
+  appeal: number;
+}
+
+const powerOf = (game: Game, card: Card) => statsOf(game, card).power;
+const canWinByDamage = (player: Player) => player.seat !== 'horde';
+
+/** The most that could hit us back next turn. With several opponents, they won't all aim at us. */
+function counterattack(game: Game, rivals: Player[]): number {
+  const total = sum(rivals, (rival) => {
+    if (rival.seat === 'dummy') return 0;
+    const creatures = permanents(game).filter(
+      (card) => card.controller === rival.id && isType(card, 'Creature'),
+    );
+    const power = sum(creatures, (card) => Math.max(0, powerOf(game, card)));
+    return power * (rivals.length > 1 ? 0.55 : 1);
+  });
+  return total * (rivals.some((rival) => rival.seat === 'horde') ? 1.35 : 1);
+}
+
+function sizeUp(game: Game, player: Player, mine: Card[]): Rival {
+  const blockers = permanents(game).filter(
+    (card) => card.controller === player.id && isType(card, 'Creature') && !card.tapped,
+  );
+  const unblockable = mine.filter((card) => !blockers.some((blocker) => canBlock(game, blocker, card)));
+  const open = sum(unblockable, (card) => powerOf(game, card));
+  const lethal = canWinByDamage(player) && open >= player.life;
+  const appeal =
+    open * 2 -
+    player.life * 0.25 +
+    boardThreat(game, player.id) * 0.25 -
+    blockers.length +
+    (lethal ? 200 : 0);
+  return { player, blockers, open, appeal };
+}
+
+interface AttackOption {
+  rival: Rival;
+  value: number;
+  why: string;
+}
+
+/** How would attacking this opponent with this creature go? Assumes they make their best block. */
+function rateAttack(game: Game, attacker: Card, rival: Rival): AttackOption {
+  const { power, toughness, keywords } = statsOf(game, attacker);
+  const blockers = rival.blockers.filter((blocker) => canBlock(game, blocker, attacker));
+  if (!blockers.length || (keywords.has('menace') && blockers.length < 2))
+    return { rival, value: power + 2, why: `${rival.player.name} has nothing that can block it.` };
+
+  const outcomes = blockers.map((blocker) => {
+    const theirs = statsOf(game, blocker);
+    const weDie =
+      (theirs.power >= toughness && !keywords.has('indestructible')) || theirs.keywords.has('deathtouch');
+    const theyDie = power >= theirs.toughness || keywords.has('deathtouch');
+    return (weDie ? -cardValue(game, attacker) : 0) + (theyDie ? cardValue(game, blocker) * 0.9 : 0);
+  });
+  const worst = Math.min(...outcomes);
+  return {
+    rival,
+    value: worst + power * 0.25,
+    why: worst >= 0 ? 'Any block is bad for them.' : 'They could trade with it.',
+  };
+}
+
+const attackTriggers = (card: Card) =>
+  faceOf(card).script.triggers.filter((trigger) => trigger.on === 'attacks');
+
+/** Kaalia and friends: "whenever this attacks, you may put a creature from your hand onto the battlefield". */
+const cheatsCardIntoPlay = (game: Game, playerId: number, card: Card) =>
+  attackTriggers(card).some((trigger) =>
+    trigger.effects.some(
+      (effect) =>
+        effect.op === 'may' &&
+        effect.effects.some(
+          (inner) =>
+            inner.op === 'fromHand' &&
+            game.players[playerId].hand.some((id) => matches(game, game.cards[id], inner.filter, playerId)),
+        ),
+    ),
+  );
+
 export function planAttack(game: Game, playerId: number): AttackPlan[] {
-  const mine = game.players[playerId].battlefield
-    .map((id) => game.cards[id])
-    .filter((card) => canAttack(game, card));
+  const player = game.players[playerId];
+  const mine = player.battlefield.map((id) => game.cards[id]).filter((card) => canAttack(game, card));
   const foes = opponents(game, playerId);
   if (!mine.length || !foes.length) return [];
-  const all = permanents(game);
-  const blockersOf = (q: number) =>
-    all.filter((card) => card.controller === q && isType(card, 'Creature') && !card.tapped);
-  // Could they kill us on the way back?
-  const crack =
-    foes.reduce(
-      (a, player) =>
-        a +
-        (player.seat === 'dummy'
-          ? 0
-          : all
-              .filter((card) => card.controller === player.id && isType(card, 'Creature'))
-              .reduce((b, card) => b + Math.max(0, statsOf(game, card).power), 0)) *
-          (foes.length > 1 ? 0.55 : 1),
-      0,
-    ) * (foes.some((player) => player.seat === 'horde') ? 1.35 : 1);
-  const life = game.players[playerId].life;
-  const out: AttackPlan[] = [];
-  const target = foes
-    .map((player) => {
-      const cards = blockersOf(player.id);
-      const open = mine
-        .filter((a) => !cards.some((b) => canBlock(game, b, a)))
-        .reduce((s, a) => s + statsOf(game, a).power, 0);
-      return {
-        f: player,
-        bs: cards,
-        open,
-        s:
-          open * 2 -
-          player.life * 0.25 +
-          boardThreat(game, player.id) * 0.25 -
-          cards.length +
-          (player.seat !== 'horde' && open >= player.life ? 200 : 0),
-      };
-    })
-    .sort((a, b) => b.s - a.s);
-  const lethal = target.find((t) => t.f.seat !== 'horde' && t.open >= t.f.life);
-  if (lethal)
-    return mine.map((a) => ({
-      id: a.id,
-      def: { kind: 'player', id: lethal.f.id },
-      why: `This is lethal on ${lethal.f.name}.`,
+  const danger = counterattack(game, foes);
+  const rivals = foes.map((foe) => sizeUp(game, foe, mine)).sort((a, b) => b.appeal - a.appeal);
+
+  const beatable = rivals.find((rival) => canWinByDamage(rival.player) && rival.open >= rival.player.life);
+  if (beatable)
+    return mine.map((card) => ({
+      id: card.id,
+      def: { kind: 'player', id: beatable.player.id },
+      why: `This is lethal on ${beatable.player.name}.`,
     }));
-  let guard = 0;
-  const need = life - crack < 12;
-  for (const a of mine.sort((card, other) => statsOf(game, other).power - statsOf(game, card).power)) {
-    const stats = statsOf(game, a);
-    const trig = faceOf(a).script.triggers.some((trigger) => trigger.on === 'attacks');
-    if (stats.power <= 0 && !trig) continue;
-    let best: { t: (typeof target)[number]; v: number; why: string } | null = null;
-    for (const t of target) {
-      const cards = t.bs.filter((b) => canBlock(game, b, a));
-      let v = 0,
-        why = '';
-      if (!cards.length || (stats.keywords.has('menace') && cards.length < 2)) {
-        v = stats.power + 2;
-        why = `${t.f.name} has nothing that can block it.`;
-      } else {
-        const kills = (b: Card) =>
-          (statsOf(game, b).power >= stats.toughness && !stats.keywords.has('indestructible')) ||
-          hasKeyword(game, b, 'deathtouch');
-        const dies = (b: Card) =>
-          stats.power >= statsOf(game, b).toughness || stats.keywords.has('deathtouch');
-        const worst = cards
-          .map((b) => (kills(b) ? -cardValue(game, a) : 0) + (dies(b) ? cardValue(game, b) * 0.9 : 0))
-          .reduce((x, y) => Math.min(x, y));
-        v = worst + stats.power * 0.25;
-        why = worst >= 0 ? 'Any block is bad for them.' : 'They could trade with it.';
-      }
-      if (trig) v += 2.5;
-      v += t.s * 0.02;
-      if (!best || v > best.v) best = { t, v, why };
+
+  const plan: AttackPlan[] = [];
+  const needGuards = player.life - danger < 12;
+  let guards = 0;
+  for (const card of mine.sort((a, b) => powerOf(game, b) - powerOf(game, a))) {
+    const hasTrigger = attackTriggers(card).length > 0;
+    if (powerOf(game, card) <= 0 && !hasTrigger) continue;
+    let best: AttackOption | null = null;
+    for (const rival of rivals) {
+      const option = rateAttack(game, card, rival);
+      if (hasTrigger) option.value += 2.5;
+      option.value += rival.appeal * 0.02;
+      if (!best || option.value > best.value) best = option;
     }
-    if (
-      faceOf(a).script.triggers.some(
-        (trigger) =>
-          trigger.on === 'attacks' &&
-          trigger.effects.some(
-            (effect) =>
-              effect.op === 'may' &&
-              effect.effects.some(
-                (inner) =>
-                  inner.op === 'fromHand' &&
-                  game.players[playerId].hand.some((h) =>
-                    matches(game, game.cards[h], inner.filter, playerId),
-                  ),
-              ),
-          ),
-      )
-    ) {
-      best!.v += 9;
-      best!.why = 'Its attack trigger puts a big card into play for free.';
+    if (!best) continue;
+    if (cheatsCardIntoPlay(game, playerId, card)) {
+      best.value += 9;
+      best.why = 'Its attack trigger puts a big card into play for free.';
     }
-    const mustStay = need && guard < Math.ceil(crack / 6) && !stats.keywords.has('vigilance') && best!.v < 8;
-    if (mustStay) {
-      guard++;
+    const staysHome =
+      needGuards && guards < Math.ceil(danger / 6) && !hasKeyword(game, card, 'vigilance') && best.value < 8;
+    if (staysHome) {
+      guards++;
       continue;
     }
-    if (best && best.v > 0.4 && !(a.commander && best.v < 2))
-      out.push({ id: a.id, def: { kind: 'player', id: best.t.f.id }, why: best.why });
+    const riskyCommander = card.commander && best.value < 2;
+    if (best.value > 0.4 && !riskyCommander)
+      plan.push({ id: card.id, def: { kind: 'player', id: best.rival.player.id }, why: best.why });
   }
-  // A planeswalker that one unblocked attacker can finish is worth more than the same damage to a player.
-  for (const player of foes)
-    for (const id of game.players[player.id].battlefield) {
+  aimAtPlaneswalkers(game, foes, plan);
+  return plan;
+}
+
+/** A planeswalker one unblocked attacker can finish is worth more than the same damage to a player. */
+function aimAtPlaneswalkers(game: Game, foes: Player[], plan: AttackPlan[]) {
+  for (const foe of foes)
+    for (const id of foe.battlefield) {
       const card = game.cards[id];
       if (!isType(card, 'Planeswalker') || isType(card, 'Creature')) continue;
-      const hit = out
+      const power = (attack: AttackPlan) => powerOf(game, game.cards[attack.id]);
+      const [smallestThatWorks] = plan
         .filter(
-          (o) =>
-            o.def.kind === 'player' &&
-            o.def.id === player.id &&
-            statsOf(game, game.cards[o.id]).power >= (card.counters.loyalty ?? 0) &&
-            o.why.includes('nothing that can block'),
+          (attack) =>
+            attack.def.kind === 'player' &&
+            attack.def.id === foe.id &&
+            power(attack) >= (card.counters.loyalty ?? 0) &&
+            attack.why.includes('nothing that can block'),
         )
-        .sort((x, y) => statsOf(game, game.cards[x.id]).power - statsOf(game, game.cards[y.id]).power)[0];
-      if (hit) {
-        hit.def = { kind: 'card', id };
-        hit.why = `It can take out ${nameOf(game, id)}.`;
-      }
+        .sort((a, b) => power(a) - power(b));
+      if (!smallestThatWorks) continue;
+      smallestThatWorks.def = { kind: 'card', id };
+      smallestThatWorks.why = `It can take out ${nameOf(game, id)}.`;
     }
-  return out;
 }
 
 export interface BlockPlan {
@@ -158,67 +186,67 @@ export interface BlockPlan {
   why: string;
 }
 
+interface BlockOption {
+  blocker: Card;
+  dies: boolean;
+  kills: boolean;
+  value: number;
+}
+
+function rateBlock(game: Game, attacker: Card, blocker: Card): BlockOption {
+  const theirs = statsOf(game, attacker);
+  const ours = statsOf(game, blocker);
+  const dies =
+    (theirs.power >= ours.toughness - blocker.damage || theirs.keywords.has('deathtouch')) &&
+    !ours.keywords.has('indestructible');
+  const strikesFirst = theirs.keywords.has('first strike') || theirs.keywords.has('double strike');
+  const deadBeforeHitting = strikesFirst && dies && !ours.keywords.has('first strike');
+  const kills =
+    (ours.power >= theirs.toughness - attacker.damage || ours.keywords.has('deathtouch')) &&
+    !theirs.keywords.has('indestructible') &&
+    !deadBeforeHitting;
+  const value =
+    (kills ? cardValue(game, attacker) : 0) - (dies ? cardValue(game, blocker) : 0) + (dies ? 0 : 0.5);
+  return { blocker, dies, kills, value };
+}
+
+function whyBlock({ kills, dies }: BlockOption): string {
+  if (kills && !dies) return 'It kills the attacker and survives.';
+  if (kills) return 'They trade, and you come out ahead.';
+  if (dies) return 'A chump block: you lose the creature, but you stay alive.';
+  return 'It stops the damage and survives.';
+}
+
 export function planBlocks(game: Game, playerId: number): BlockPlan[] {
-  const cards = attackers(game)
-    .filter((a) => a.attacking && defenderPlayer(game, a.attacking) === playerId)
-    .sort((a, b) => statsOf(game, b).power - statsOf(game, a).power);
-  const free = game.players[playerId].battlefield
-    .map((id) => game.cards[id])
-    .filter((card) => isType(card, 'Creature') && !card.tapped);
-  const out: BlockPlan[] = [];
-  let incoming = cards
-    .filter((a) => a.attacking!.kind === 'player')
-    .reduce((s, a) => s + statsOf(game, a).power * (hasKeyword(game, a, 'double strike') ? 2 : 1), 0);
-  const life = game.players[playerId].life;
-  const used = new Set<number>();
-  const cmdDanger = (a: Card) =>
-    a.commander && (game.players[playerId].commanderDamage[a.id] ?? 0) + statsOf(game, a).power >= 21;
-  for (const a of cards) {
-    if (hasKeyword(game, a, 'menace')) continue;
-    const stats = statsOf(game, a);
-    const o = free
-      .filter((b) => !used.has(b.id) && canBlock(game, b, a))
-      .map((b) => {
-        const size = statsOf(game, b);
-        const first = stats.keywords.has('first strike') || stats.keywords.has('double strike');
-        const dies =
-          (stats.power >= size.toughness - b.damage || stats.keywords.has('deathtouch')) &&
-          !size.keywords.has('indestructible');
-        const kills =
-          (size.power >= stats.toughness - a.damage || size.keywords.has('deathtouch')) &&
-          !stats.keywords.has('indestructible') &&
-          !(first && dies && !size.keywords.has('first strike'));
-        return {
-          b,
-          dies,
-          kills,
-          v: (kills ? cardValue(game, a) : 0) - (dies ? cardValue(game, b) : 0) + (dies ? 0 : 0.5),
-        };
-      })
-      .sort((x, y) => y.v - x.v);
-    if (!o.length) continue;
-    const danger = incoming >= life - 3 || cmdDanger(a);
-    const good =
-      o[0].v > 0.4
-        ? o[0]
-        : danger
-          ? o.slice().sort((x, y) => cardValue(game, x.b) - cardValue(game, y.b))[0]
-          : null;
-    if (!good) continue;
-    used.add(good.b.id);
-    incoming -= stats.power;
-    out.push({
-      blocker: good.b.id,
-      attacker: a.id,
-      why:
-        good.kills && !good.dies
-          ? 'It kills the attacker and survives.'
-          : good.kills
-            ? 'They trade, and you come out ahead.'
-            : good.dies
-              ? 'A chump block: you lose the creature, but you stay alive.'
-              : 'It stops the damage and survives.',
-    });
+  const player = game.players[playerId];
+  const incoming = attackers(game)
+    .filter((card) => defenderPlayer(game, card.attacking!) === playerId)
+    .sort((a, b) => powerOf(game, b) - powerOf(game, a));
+  const available = new Set(
+    player.battlefield.map((id) => game.cards[id]).filter((card) => isType(card, 'Creature') && !card.tapped),
+  );
+  let damage = sum(
+    incoming.filter((card) => card.attacking!.kind === 'player'),
+    (card) => powerOf(game, card) * (hasKeyword(game, card, 'double strike') ? 2 : 1),
+  );
+  const isLethalCommander = (card: Card) =>
+    card.commander && (player.commanderDamage[card.id] ?? 0) + powerOf(game, card) >= 21;
+
+  const plan: BlockPlan[] = [];
+  for (const attacker of incoming) {
+    if (hasKeyword(game, attacker, 'menace')) continue;
+    const options = [...available]
+      .filter((blocker) => canBlock(game, blocker, attacker))
+      .map((blocker) => rateBlock(game, attacker, blocker))
+      .sort((a, b) => b.value - a.value);
+    if (!options.length) continue;
+    const mustBlock = damage >= player.life - 3 || isLethalCommander(attacker);
+    const cheapest = () => options.sort((a, b) => cardValue(game, a.blocker) - cardValue(game, b.blocker))[0];
+    const chosen = options[0].value > 0.4 ? options[0] : mustBlock ? cheapest() : null;
+    if (!chosen) continue;
+    available.delete(chosen.blocker);
+    damage -= powerOf(game, attacker);
+    plan.push({ blocker: chosen.blocker.id, attacker: attacker.id, why: whyBlock(chosen) });
   }
-  return out;
+  return plan;
 }

@@ -192,7 +192,7 @@ it('look-ahead compares attacks and blocks without touching the real game', () =
         for (const r of simulate(game, w.player, { games: 3, turns: 1 })) last = r;
         if (last!.rows.length > 1) {
           seen.add(w.kind);
-          expect(last!.rows.every((x) => x.n === 3)).toBe(true);
+          expect(last!.rows.every((x) => x.games === 3)).toBe(true);
         }
         expect(JSON.stringify(game)).toBe(b);
       }

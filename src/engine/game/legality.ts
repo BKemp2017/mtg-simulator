@@ -24,10 +24,10 @@ export const isInstant = (game: Game, card: Card, face = 0) => {
 };
 
 export function landsLeft(game: Game, playerId: number) {
-  let n = 1 + game.players[playerId].extraLands;
+  let allowed = 1 + game.players[playerId].extraLands;
   for (const { source, ability } of statics(game))
-    if (ability.kind === 'extraLand' && source.controller === playerId) n += ability.amount;
-  return n - game.players[playerId].landsPlayed;
+    if (ability.kind === 'extraLand' && source.controller === playerId) allowed += ability.amount;
+  return allowed - game.players[playerId].landsPlayed;
 }
 
 export type Verdict = { ok: true } | { ok: false; why: string };
@@ -64,8 +64,8 @@ export function canCast(game: Game, playerId: number, id: number, face = 0, x = 
     return refuse(
       `Not enough mana, or not the right colors. It costs ${
         manaCostOf(game, playerId, card, face)
-          .filter((s) => s !== '0')
-          .map((s) => `{${s}}`)
+          .filter((symbol) => symbol !== '0')
+          .map((symbol) => `{${symbol}}`)
           .join('') || '{0}'
       }.`,
     );
@@ -81,11 +81,11 @@ export function canCast(game: Game, playerId: number, id: number, face = 0, x = 
   return { ok: true };
 }
 
-export function abilitiesOf(game: Game, card: Card): { i: number; a: Activated }[] {
-  const z = card.zone === 'hand' ? 'hand' : 'battlefield';
+/** Abilities that work from where the card is now. Cycling works from the hand, for example. */
+export function abilitiesOf(game: Game, card: Card): { index: number; ability: Activated }[] {
   return faceOf(card)
-    .script.activated.map((ability, i) => ({ a: ability, i }))
-    .filter(({ a: ability }) => (ability.zone ?? 'battlefield') === z && card.zone === z);
+    .script.activated.map((ability, index) => ({ ability, index }))
+    .filter(({ ability }) => (ability.zone ?? 'battlefield') === card.zone);
 }
 
 export function canActivate(game: Game, playerId: number, id: number, i: number, x = 0): Verdict {
@@ -99,7 +99,7 @@ export function canActivate(game: Game, playerId: number, id: number, i: number,
   if (
     ability.oncePerTurn &&
     (ability.cost.loyalty !== undefined
-      ? card.usedAbilities.some((u) => faceOf(card).script.activated[u]?.cost.loyalty !== undefined)
+      ? card.usedAbilities.some((used) => faceOf(card).script.activated[used]?.cost.loyalty !== undefined)
       : card.usedAbilities.includes(i))
   )
     return refuse('Already used this turn.');

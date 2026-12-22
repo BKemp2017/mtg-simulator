@@ -76,11 +76,11 @@ export interface SimRow {
   label: string;
   action: Action;
   score: number;
-  err: number;
-  n: number;
+  error: number;
+  games: number;
   life: number;
   dealt: number;
-  dead: number;
+  lost: number;
   won: number;
 }
 export interface SimResult {
@@ -120,11 +120,11 @@ export function* simulate(
           label: describe(base, action),
           action,
           score: m,
-          err: Math.sqrt(Math.max(0, c.s2 / Math.max(1, c.n) - m * m) / Math.max(1, c.n)),
-          n: c.n,
+          error: Math.sqrt(Math.max(0, c.s2 / Math.max(1, c.n) - m * m) / Math.max(1, c.n)),
+          games: c.n,
           life: c.life / Math.max(1, c.n),
           dealt: c.dealt / Math.max(1, c.n),
-          dead: c.dead / Math.max(1, c.n),
+          lost: c.dead / Math.max(1, c.n),
           won: c.won / Math.max(1, c.n),
         };
       })
@@ -134,7 +134,7 @@ export function* simulate(
       turns,
       close:
         rows.length > 1 &&
-        rows[0].score - rows[1].score <= Math.max(0.5, 1.6 * Math.hypot(rows[0].err, rows[1].err)),
+        rows[0].score - rows[1].score <= Math.max(0.5, 1.6 * Math.hypot(rows[0].error, rows[1].error)),
       games: acc.reduce((a, c) => a + c.n, 0),
     };
   };

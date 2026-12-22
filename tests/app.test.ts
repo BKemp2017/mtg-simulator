@@ -31,7 +31,7 @@ const row = (def: string, extra: Partial<RawCard> = {}) => {
     raw.id = `${def}-x`;
     define(raw);
   }
-  return { n: 1, def: raw.id } as never;
+  return { count: 1, def: raw.id } as never;
 };
 const deck = (rows: never[]) => ({ name: 'T', commanders: [cmd], rows }) as never;
 describe('brackets', () => {
@@ -217,8 +217,8 @@ describe('saved game', () => {
         name: 'Mine',
         commanders: [cmd],
         rows: [
-          { n: 59, def: bear },
-          { n: 40, def: mountain },
+          { count: 59, def: bear },
+          { count: 40, def: mountain },
         ],
       } as never;
       const setup = await buildGame({
