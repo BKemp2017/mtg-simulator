@@ -16,7 +16,8 @@
     "typecheck": "tsc --noEmit",
     "test:coverage": "vitest run --coverage --coverage.include='src/**' --coverage.include='server/**'",
     "format": "prettier --write .",
-    "lint": "oxlint && prettier --check ."
+    "lint": "oxlint && prettier --check .",
+    "test:browser": "npm run build && BROWSER_TESTS=1 vitest run tests/browser"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "^5.3.1",
@@ -30,6 +31,7 @@
     "@vitejs/plugin-react": "^6.3.1",
     "@vitest/coverage-v8": "^5.1.2",
     "oxlint": "^1.99.0",
+    "playwright-core": "^1.66.1",
     "prettier": "^3.10.3",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",

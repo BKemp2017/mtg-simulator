@@ -1,0 +1,209 @@
+// Plays the built app in a real browser. Run with `npm run test:browser`.
+// It uses your installed Chrome. Set CHROME_PATH if it lives somewhere unusual.
+import type { Browser, BrowserContextOptions, Page } from 'playwright-core';
+import { chromium } from 'playwright-core';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+// @ts-expect-error plain JavaScript module
+import { startFakeServer } from './fakeServer.mjs';
+
+let browser: Browser;
+let server: { url: string; close: () => void };
+const DESKTOP: BrowserContextOptions = { viewport: { width: 1600, height: 1000 } };
+const PHONE: BrowserContextOptions = {
+  viewport: { width: 915, height: 412 },
+  hasTouch: true,
+  isMobile: true,
+};
+
+beforeAll(async () => {
+  server = await startFakeServer();
+  const executablePath = process.env.CHROME_PATH;
+  browser = await chromium.launch(executablePath ? { executablePath } : { channel: 'chrome' });
+});
+afterAll(async () => {
+  await browser?.close();
+  server?.close();
+});
+
+/** Runs a test in a fresh browser profile, and fails it if the page threw an error. */
+async function withPage(options: BrowserContextOptions, test: (page: Page) => Promise<void>) {
+  const context = await browser.newContext(options);
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto(server.url);
+  await test(page);
+  expect(errors).toEqual([]);
+  await context.close();
+}
+const button = (page: Page, name: string | RegExp) =>
+  page.getByRole('button', typeof name === 'string' ? { name, exact: true } : { name });
+const life = async (page: Page, seat = '.mine') => Number(await page.locator(`${seat} .life b`).innerText());
+
+async function startGame(page: Page, mode: RegExp = /^Goldfish/) {
+  await button(page, /^New game/).click();
+  await page.getByRole('radio', { name: mode }).click();
+  await button(page, 'Start game').click();
+  await button(page, 'Keep').click();
+  await page.waitForSelector('.seat.mine');
+}
+
+/** Plays a land, then answers whatever comes up, until it's a fresh main phase again. */
+async function takeTurn(page: Page) {
+  const land = page.locator('.hand .hc.can[aria-label*="Mountain"], .hand .hc.can[aria-label*="Plains"]');
+  if (await land.count()) await land.first().click();
+  await button(page, 'End turn').first().click();
+}
+
+describe('on a computer', () => {
+  it('starts, resumes and quits a game', () =>
+    withPage(DESKTOP, async (page) => {
+      expect(await button(page, /^Continue/).count()).toBe(0);
+      await startGame(page);
+      expect(await page.locator('.hand .hc').count()).toBeGreaterThanOrEqual(7);
+      await button(page, 'Menu').click();
+      await button(page, /^Continue/).click();
+      expect(await page.locator('.seat.mine').count()).toBe(1);
+    }));
+
+  it('changes life, draws, makes tokens, and undoes all of it', () =>
+    withPage(DESKTOP, async (page) => {
+      await startGame(page);
+      const cardsBefore = await page.locator('.hand .hc').count();
+      await button(page, 'Gain 1 life').click();
+      expect(await life(page)).toBe(41);
+      await button(page, 'Draw').click();
+      expect(await page.locator('.hand .hc').count()).toBe(cardsBefore + 1);
+      await button(page, '+ Treasure').click();
+      expect(await page.locator('.mine .pc[aria-label^="Treasure"]').count()).toBe(1);
+      for (let i = 0; i < 3; i++) await button(page, 'Undo').click();
+      expect(await life(page)).toBe(40);
+      expect(await page.locator('.hand .hc').count()).toBe(cardsBefore);
+      expect(await page.locator('.mine .pc').count()).toBe(0);
+    }));
+
+  it('explains why a card can’t be played', () =>
+    withPage(DESKTOP, async (page) => {
+      await startGame(page);
+      await page.locator('.mine .cz .hc').click();
+      expect(await page.getByRole('alert').innerText()).toMatch(/Not enough mana/);
+    }));
+
+  it('gives a nudge, then the play, and turns coaching off', () =>
+    withPage(DESKTOP, async (page) => {
+      await startGame(page);
+      await button(page, 'Hint').click();
+      expect(await page.locator('.hintbox b').count()).toBe(0);
+      await button(page, 'Show me the play').click();
+      expect(await page.locator('.hintbox b').count()).toBe(1);
+      await page.locator('.side footer select').first().selectOption('off');
+      expect(await page.locator('.hintb, .hintbox, .hc.can').count()).toBe(0);
+    }));
+
+  it('changes a card by hand from its menu', () =>
+    withPage(DESKTOP, async (page) => {
+      await startGame(page);
+      await button(page, 'Tokens').click();
+      await button(page, /Zombie$/).click();
+      await page.locator('.mine .pc[aria-label^="Zombie"]').click({ button: 'right' });
+      await button(page, 'Change by hand…').click();
+      await button(page, '+1/+1 counter').click();
+      expect(await page.locator('.mine .pc[aria-label^="Zombie, 3/3"]').count()).toBe(1);
+    }));
+
+  it('attacks and deals damage', () =>
+    withPage(DESKTOP, async (page) => {
+      await startGame(page);
+      await button(page, 'Tokens').click();
+      await page
+        .getByRole('dialog')
+        .getByRole('button', { name: /Dragon$/ })
+        .click();
+      await takeTurn(page);
+      await button(page, 'Go to combat').click();
+      await page.locator('.mine .pc[aria-label^="Dragon"]').click();
+      await button(page, 'Attack with 1').click();
+      expect(await life(page, '.foes')).toBe(35);
+    }));
+
+  it('makes a new token from scratch', () =>
+    withPage(DESKTOP, async (page) => {
+      await startGame(page);
+      await button(page, 'Tokens').click();
+      await page.getByLabel('Name').fill('Otter');
+      await page.getByLabel('Power').fill('4');
+      await page.getByLabel('How many').fill('2');
+      await button(page, 'Create').click();
+      expect(await page.locator('.mine .pc[aria-label^="Otter, 2 copies, 4/2"]').count()).toBe(1);
+    }));
+
+  it('looks through the library and takes a card', () =>
+    withPage(DESKTOP, async (page) => {
+      await startGame(page);
+      const before = await page.locator('.hand .hc').count();
+      await page.locator('.mine .pile').click();
+      await page.locator('.sheet .cardbtn').first().click();
+      await button(page, 'Put into hand').click();
+      expect(await page.locator('.hand .hc').count()).toBe(before + 1);
+    }));
+
+  it('plays a full table against three computers', () =>
+    withPage(DESKTOP, async (page) => {
+      await startGame(page, /^Four-player/);
+      expect(await page.locator('.foes .seat').count()).toBe(3);
+      await page.locator('.side footer select').nth(1).selectOption('fast');
+      await takeTurn(page);
+      await page.waitForFunction(() =>
+        /Turn [2-9]/.test(document.querySelector('.side header')!.textContent!),
+      );
+    }));
+
+  it('adds a deck and changes its commander', () =>
+    withPage(DESKTOP, async (page) => {
+      await button(page, /^Decks/).click();
+      await button(page, 'Add a deck').click();
+      await page.getByLabel('Name').fill('Krenko test');
+      await page.locator('textarea').fill('1 Krenko, Mob Boss\n1 Kaalia of the Vast\n98 Mountain');
+      await button(page, 'Save deck').click();
+      await page.getByRole('heading', { name: 'Krenko test' }).waitFor();
+      await page.getByLabel('Commander', { exact: true }).selectOption({ label: 'Kaalia of the Vast' });
+      await page.waitForSelector('.cmdcards .ci >> text=Kaalia of the Vast');
+      expect(await page.locator('.bracket').innerText()).toContain('Bracket 1 or 2');
+    }));
+
+  it('picks a precon as the opponent', () =>
+    withPage(DESKTOP, async (page) => {
+      await button(page, /^New game/).click();
+      await page.getByRole('radio', { name: /^One opponent/ }).click();
+      await button(page, 'Choose a precon for opponent 1').click();
+      await button(page, /^Test Precon/).click();
+      await page.getByRole('dialog').waitFor({ state: 'detached' });
+      expect(await page.locator('#foe0 option:checked').innerText()).toContain('Test Precon');
+    }));
+});
+
+describe('on a phone', () => {
+  it('opens a card, plays it, and fits the screen', () =>
+    withPage(PHONE, async (page) => {
+      await startGame(page);
+      const land = page.locator('.hand .hc.can').first();
+      await land.tap();
+      await button(page, /^Play /).tap();
+      expect(await page.locator('.mine .pc').count()).toBe(1);
+      const fits = await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth <= innerWidth &&
+          document.documentElement.scrollHeight <= innerHeight,
+      );
+      expect(fits).toBe(true);
+    }));
+
+  it('slides the hint panel in and out', () =>
+    withPage(PHONE, async (page) => {
+      await startGame(page);
+      await button(page, 'Hint').first().tap();
+      expect(await page.locator('.side.open .hintbox').count()).toBe(1);
+      await page.locator('.scrim').tap({ position: { x: 40, y: 200 } });
+      expect(await page.locator('.side.open').count()).toBe(0);
+    }));
+});
