@@ -3,7 +3,7 @@
 import { getDef } from './cards.ts';
 import type { Action } from './ai.ts';
 import { describe, pickAnswer, planAttack, planBlocks, rankActions } from './ai.ts';
-import { endMainPhase, listNames, waiting } from './game.ts';
+import { endMainPhase, listNames, waiting, wayToPlay } from './game.ts';
 import { manaAvailable } from './mana.ts';
 import { simulate } from './sim.ts';
 import {
@@ -207,7 +207,7 @@ function updateWish(wish: Wish | null, { before, after, me }: Move): Wish | null
   const best = bestSpell(before, me);
   if (!best || best.action.type !== 'cast' || (wish && wish.score >= best.score)) return wish;
   const { action, score, why } = best;
-  const stillHeld = (id: number) => ['hand', 'command'].includes(after.cards[id]?.zone);
+  const stillHeld = (id: number) => after.cards[id]?.zone === before.cards[id].zone;
   const used = rankActions(before, me).find(({ action }) => action.type === 'cast' && !stillHeld(action.id));
   return {
     id: action.id,
@@ -223,8 +223,7 @@ function updateWish(wish: Wish | null, { before, after, me }: Move): Wish | null
 /** You spent your mana, but on something weaker. */
 function noteWish(wish: Wish | null, { before, me }: Move): NewMoment | null {
   if (!wish?.yours || wish.yours.type !== 'cast') return null;
-  const { hand, command } = before.players[me];
-  if (![...hand, ...command].includes(wish.id)) return null;
+  if (!wayToPlay(before, me, before.cards[wish.id])) return null;
   const yours = rankActions(wish.position, me).find(
     ({ action }) => action.type === 'cast' && action.id === (wish.yours as { id: number }).id,
   );

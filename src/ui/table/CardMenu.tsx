@@ -3,7 +3,15 @@ import type { ReactNode } from 'react';
 import { useState } from 'react';
 import { getDef } from '../../engine/cards.ts';
 import type { Verdict } from '../../engine/game.ts';
-import { abilitiesOf, canActivate, canCast, canPlayLand, manaCostOf, tapMana } from '../../engine/game.ts';
+import {
+  abilitiesOf,
+  canActivate,
+  canCast,
+  canPlayLand,
+  manaCostOf,
+  tapMana,
+  wayToPlay,
+} from '../../engine/game.ts';
 import { abilityColors } from '../../engine/mana.ts';
 import { faceOf, isType, manaAbilityUsable, nameOf, opponents, permanents } from '../../engine/state.ts';
 import type { Card, ManaAbility } from '../../engine/types.ts';
@@ -15,7 +23,10 @@ import { ME } from './useGame.ts';
 export function CardMenu({ card: id, x, y }: { card: number; x: number; y: number }) {
   const { game, phone, prompt } = useTable();
   const card = game.cards[id];
-  const isUsable = card.controller === ME && ['hand', 'command', 'battlefield'].includes(card.zone);
+  const isUsable =
+    card.zone === 'battlefield'
+      ? card.controller === ME
+      : (card.zone === 'graveyard' && card.owner === ME) || !!wayToPlay(game, ME, card);
   const [byHand, setByHand] = useState(!isUsable || prompt?.kind === 'manual');
   return (
     <Menu x={x} y={y} withCard>

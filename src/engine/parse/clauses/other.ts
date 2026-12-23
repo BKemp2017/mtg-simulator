@@ -22,6 +22,9 @@ export const otherRules: ClauseRule[] = [
     const mana = symbols(price);
     return mana.some((symbol) => /[XE]/.test(symbol)) ? null : [{ op: 'pay', mana }];
   }),
+  whole(/^transform (~|it)$/i, ([, what], { context }) =>
+    what === '~' || context.it === 'self' ? [{ op: 'transform', to: { sel: 'ref', ref: 'self' } }] : null,
+  ),
   action(/^proliferate$/i, () => [{ op: 'proliferate' }]),
   whole(/^you win the game$/i, () => [{ op: 'win' }]),
   whole(/^(?:you )?take an extra turn after this one$/i, () => [{ op: 'extraTurn' }]),

@@ -162,6 +162,30 @@ const readCycling: LineReader = ({ raw, line, script }) => {
   return true;
 };
 
+/** Other places to cast it from. A land's mayhem has no cost. */
+const readGraveyardCost: LineReader = ({ line, script }) => {
+  const [, keyword, price] = line.match(/^(Mayhem|Flashback)(?: ((?:\{[^}]+\})+))?$/i) ?? [];
+  if (!keyword) return false;
+  const isMayhem = /mayhem/i.test(keyword);
+  if (!price && !isMayhem) return false;
+  script[isMayhem ? 'mayhem' : 'flashback'] = symbols(price ?? '');
+  return true;
+};
+
+const readUnearth: LineReader = ({ raw, line, script }) => {
+  const price = line.match(/^Unearth ((?:\{[^}]+\})+)$/i)?.[1];
+  if (!price) return false;
+  script.activated.push({
+    text: raw,
+    label: 'Unearth',
+    zone: 'graveyard',
+    cost: { mana: symbols(price) },
+    sorcerySpeed: true,
+    effects: [{ op: 'returnSelf', destination: 'battlefield', unearth: true }],
+  });
+  return true;
+};
+
 const readCrew: LineReader = ({ raw, line, script }) => {
   const power = line.match(/^Crew (\d+)$/i)?.[1];
   if (!power) return false;
@@ -258,6 +282,7 @@ const readActivated: LineReader = ({ raw, line, script }) => {
     script.unread.push(raw);
     return true;
   }
+  const { effects } = parseEffects(body);
   script.activated.push({
     text: raw,
     cost,
@@ -265,7 +290,8 @@ const readActivated: LineReader = ({ raw, line, script }) => {
     oncePerTurn: /Activate only once each turn/i.test(text),
     ...(/Activate only during your turn/i.test(text) && { yourTurnOnly: true }),
     ...(/^(?:Exhaust|Power-up) — /.test(raw) && { onceEver: true }),
-    effects: parseEffects(body).effects,
+    effects,
+    ...(effects.some(({ op }) => op === 'returnSelf') && { zone: 'graveyard' }),
   });
   return true;
 };
@@ -282,6 +308,8 @@ const LINE_READERS: LineReader[] = [
   readEquip,
   readCycling,
   readCrew,
+  readGraveyardCost,
+  readUnearth,
   readAlternativeCost,
   readTrigger,
   readExert,

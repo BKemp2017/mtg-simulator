@@ -111,6 +111,8 @@ function keepValue(game: Game, me: number, id: number): number {
     return lands + inHand < 6 ? 9 - lands * 0.5 : 2;
   }
   const manaValue = manaValueOf(card);
+  // Discarding it is how you get to cast it for less.
+  if (card.zone === 'hand' && faceOf(card).script.mayhem) return 1;
   const tooExpensive = manaValue > lands + 4 ? 3 : 0;
   const inPlay = card.zone === 'battlefield' ? cardValue(game, card) : 0;
   return Math.min(manaValue, 7) * 0.8 + 2 - tooExpensive + inPlay;

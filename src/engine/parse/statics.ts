@@ -116,6 +116,24 @@ const RULES: StaticRule[] = [
     /^You may play (an|two) additional lands? on each of your turns$/i,
     ([, count], { statics }) => void statics.push({ kind: 'extraLand', amount: toCount(count) }),
   ],
+  [/^Skip your draw step$/i, (_, { statics }) => void statics.push({ kind: 'skipDraw' })],
+  [
+    /^You may play lands from your graveyard$/i,
+    (_, { statics }) => void statics.push({ kind: 'landsFromGraveyard' }),
+  ],
+  [
+    /^Each nonland card in your graveyard has mayhem\. The mayhem cost is equal to its mana cost$/i,
+    (_, { statics }) => void statics.push({ kind: 'mayhemForAll' }),
+  ],
+  [
+    /^(?:(.+?) )?spells you cast from (your graveyard|exile) cost \{(\d+)\} less to cast$/i,
+    ([, what, where, less], { statics }) => {
+      const filter = what ? parseFilter(what) : {};
+      if (!filter) return false;
+      const from = where === 'exile' ? 'exile' : 'graveyard';
+      statics.push({ kind: 'reduce', filter, amount: +less, from });
+    },
+  ],
   [/^You have no maximum hand size$/i, (_, { statics }) => void statics.push({ kind: 'noMaxHand' })],
   keywordRule(/^~ can't be blocked$/i, 'unblockable'),
   keywordRule(/^~ can't block$/i, 'cantblock'),

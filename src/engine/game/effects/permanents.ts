@@ -6,6 +6,7 @@ import { say } from '../log.ts';
 import { playersFor, refTargets } from '../targets.ts';
 import { fireTriggers } from '../triggers.ts';
 import { createCopy, createToken, leaveZone, move, putInGraveyard } from '../zones.ts';
+import { insertEffects } from './insert.ts';
 import type { EffectOf, EffectRun } from './run.ts';
 import { affectedCards, plural, resolveAmount } from './run.ts';
 
@@ -110,7 +111,9 @@ export function gainControl(run: EffectRun, effect: EffectOf<'steal'>) {
 }
 
 export function sacrificeIt(run: EffectRun, effect: EffectOf<'sacrificeIt'>) {
-  for (const card of affectedCards(run, effect.to)) {
+  const cards = affectedCards(run, effect.to);
+  if (cards.length && effect.after) insertEffects(run.item, run.index, [{ op: 'noop' }, ...effect.after]);
+  for (const card of cards) {
     fireTriggers(run.game, 'sacrificed', { card, player: card.controller });
     putInGraveyard(run.game, [card.id], 'is sacrificed');
   }
@@ -120,13 +123,16 @@ export function addCounters(run: EffectRun, effect: EffectOf<'counters'>) {
   const { game } = run;
   for (const card of affectedCards(run, effect.to)) {
     const count = resolveAmount(run, effect.amount);
-    card.counters[effect.kind] = (card.counters[effect.kind] ?? 0) + count;
+    const before = card.counters[effect.kind] ?? 0;
+    card.counters[effect.kind] = before + count;
     say(
       game,
       card.controller,
       `${nameOf(game, card.id)} gets ${plural(count, `${effect.kind} counter`)}.`,
       card.id,
     );
+    const counters = { kind: effect.kind, before, after: before + count };
+    fireTriggers(game, 'counterReached', { card, counters });
   }
 }
 

@@ -1,46 +1,12 @@
 // Shared shapes for the whole engine. Everything in Game is plain data, so a game can be
 // cloned (undo, hint simulations) or posted to a worker.
 
+import type { CopyChanges, RawCard } from './rawCard.ts';
+
 export type Color = 'W' | 'U' | 'B' | 'R' | 'G';
 export const COLORS: Color[] = ['W', 'U', 'B', 'R', 'G'];
 
-/** The subset of a Scryfall card object the app uses. */
-export interface RawFace {
-  name: string;
-  mana_cost?: string;
-  type_line?: string;
-  oracle_text?: string;
-  power?: string;
-  toughness?: string;
-  loyalty?: string;
-  colors?: string[];
-}
-export interface RawCard extends RawFace {
-  id: string;
-  oracle_id?: string;
-  layout?: string;
-  cmc?: number;
-  color_identity?: string[];
-  keywords?: string[];
-  legalities?: Record<string, string>;
-  card_faces?: RawFace[];
-  set?: string;
-  collector_number?: string;
-  artist?: string;
-  game_changer?: boolean;
-  scryfall_uri?: string;
-  hasBackImage?: boolean;
-  token?: boolean;
-  /** Set on a token that copies another card, with whatever is different about it. */
-  copyOf?: { id: string; changes: CopyChanges };
-}
-
-/** "Except it isn't legendary, it has haste, and it's an Illusion in addition to its other types." */
-export interface CopyChanges {
-  notLegendary?: boolean;
-  keywords?: string[];
-  subtypes?: string[];
-}
+export type { CopyChanges, RawCard, RawFace } from './rawCard.ts';
 
 export type Zone = 'library' | 'hand' | 'battlefield' | 'graveyard' | 'exile' | 'command' | 'stack' | 'gone';
 
@@ -98,6 +64,8 @@ export interface TargetSpec {
   spell?: Filter; // spells on the stack
   min: number;
   max: number;
+  /** "With mana value less than or equal to its power" */
+  maxManaValue?: Amount;
 }
 
 export type Selector =
@@ -116,19 +84,11 @@ export type Effect =
       divided?: boolean;
     }
   | {
-      op:
-        | 'destroy'
-        | 'exile'
-        | 'bounce'
-        | 'tap'
-        | 'untap'
-        | 'steal'
-        | 'tuck'
-        | 'pick'
-        | 'exert'
-        | 'sacrificeIt';
+      op: 'destroy' | 'exile' | 'bounce' | 'tap' | 'untap' | 'steal' | 'tuck' | 'pick' | 'exert';
       to: Selector;
     }
+  /** `after` only happens if it really was sacrificed. */
+  | { op: 'sacrificeIt'; to: Selector; after?: Effect[] }
   | { op: 'counters'; amount: Amount; kind: string; to: Selector }
   | { op: 'connive'; amount: Amount; to: Selector }
   | {
@@ -182,6 +142,35 @@ export type Effect =
   /** Done once for each opponent, with a separate target for each. */
   | { op: 'forEachOpponent'; effects: Effect[] }
   | { op: 'pay'; mana: string[] }
+  | { op: 'exileTop'; amount: Amount; who: Who; faceDown?: boolean }
+  | { op: 'searchToExile'; who: Who }
+  /** exileCause: the card that set this off. handAtEnd and restToHand: the cards exiled just before. */
+  | { op: 'exileCause' | 'handAtEnd' | 'restToHand' }
+  | {
+      op: 'mayPlay';
+      until: 'turn' | 'nextTurn' | 'always' | 'replaced';
+      castOnly?: boolean;
+      free?: boolean;
+      anyMana?: boolean;
+    }
+  | {
+      /** Cast something while this resolves: a target, or cards exiled just before. */
+      op: 'castNow';
+      spec?: TargetSpec;
+      most: number;
+      free?: boolean;
+      exileAfter?: boolean;
+      /** "If you cast a spell this way, …" */
+      after?: Effect[];
+    }
+  | {
+      op: 'returnSelf';
+      destination: 'hand' | 'battlefield';
+      tapped?: boolean;
+      finality?: boolean;
+      unearth?: boolean;
+    }
+  | { op: 'transform'; to: Selector }
   | { op: 'attach'; to: Selector }
   | { op: 'crew'; amount: number }
   | { op: 'extraLand' | 'extraCombat' | 'extraTurn' | 'win' | 'noop' | 'proliferate' }
@@ -220,7 +209,7 @@ export interface Activated {
   oncePerTurn?: boolean;
   yourTurnOnly?: boolean;
   /** once for as long as it stays on the battlefield */ onceEver?: boolean;
-  zone?: 'hand' | 'battlefield';
+  zone?: 'hand' | 'battlefield' | 'graveyard';
   label?: string;
 }
 export interface ManaAbility {
@@ -249,6 +238,8 @@ export type TriggerOn =
   | 'connives'
   | 'youAttack'
   | 'sacrificed'
+  | 'played'
+  | 'counterReached'
   | 'becomesTarget';
 export interface Trigger {
   on: TriggerOn;
@@ -265,6 +256,12 @@ export interface Trigger {
   oncePerTurn?: boolean;
   /** "Your second card each turn", "their first noncreature spell each turn" */
   nth?: number;
+  /** With `nth`: "the fifth plan counter" */
+  counter?: string;
+  /** "Enters from a graveyard", "play a card from exile" */
+  from?: Zone;
+  /** It works while the card is in your graveyard, not on the battlefield. */
+  zone?: 'graveyard';
   batch?: boolean;
   ready: boolean; // ready = effect is fully automated
 }
@@ -277,10 +274,10 @@ export type Static =
       negative?: [boolean, boolean];
       keywords: string[];
     }
-  | { kind: 'reduce'; filter: Filter; amount: number }
+  | { kind: 'reduce'; filter: Filter; amount: number; from?: Zone }
   | { kind: 'selfReduce'; amount: number; per: Amount }
   | { kind: 'extraLand'; amount: number }
-  | { kind: 'noMaxHand' }
+  | { kind: 'noMaxHand' | 'skipDraw' | 'landsFromGraveyard' | 'mayhemForAll' }
   | { kind: 'setPowerToughness'; amount: Amount; power: boolean; toughness: boolean };
 
 export interface Script {
@@ -295,6 +292,9 @@ export interface Script {
   spell: Effect[];
   enchant?: TargetSpec;
   additionalCost?: Cost;
+  /** What it costs from the graveyard. Lands with mayhem have an empty cost. */
+  mayhem?: string[];
+  flashback?: string[];
   enters: {
     tapped?: boolean;
     unless?: { count: Filter; min?: number; max?: number } | 'twoOpponents' | { reveal: Filter };
@@ -363,6 +363,25 @@ export interface Card {
   skipUntap: boolean;
   /** A token that only stays until the next end step. */
   atEnd?: 'exile' | 'sacrifice';
+  /** It gets exiled when it leaves the battlefield. */
+  unearthed?: boolean;
+  /** It gets exiled when it leaves the stack. */
+  exileAfter?: boolean;
+  /** The turn it was discarded, while it's still in the graveyard. */
+  discardedOn?: number;
+  /** In exile: who may play it, and for how long. */
+  playable?: {
+    player: number;
+    until: 'turn' | 'nextTurn' | 'always' | 'replaced';
+    since: number;
+    source: number;
+    castOnly?: boolean;
+    free?: boolean;
+    anyMana?: boolean;
+  };
+  faceDown?: boolean;
+  /** In exile: it goes to this player's hand at their next end step. */
+  handAtEnd?: number;
   crewed: boolean;
   /** Waiting on a question: go to the command zone (903.9a)? Pay life to enter untapped? `loose` marks an Aura whose host left. */
   askCommandZone: boolean;
@@ -424,6 +443,8 @@ export interface StackItem {
   lastTargets: Target[];
   firstTargets: Target[];
   lastKnown: LastKnown | null;
+  /** Cards this has exiled, for "you may play those cards". */
+  exiled?: number[];
   cause?: { card?: number; player?: number; lastKnown?: LastKnown; def?: Target };
 }
 export interface LastKnown {

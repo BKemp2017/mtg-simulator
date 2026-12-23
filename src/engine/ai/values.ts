@@ -161,6 +161,27 @@ export function effectWorth(game: Game, effect: Effect, me: number, sourceId: nu
     }
     case 'forEachOpponent':
       return totalWorth(game, effect.effects, me, sourceId, x) * rivals.length;
+    case 'mayPlay':
+      return effect.free ? 3.5 : 1.8;
+    case 'castNow':
+      return effect.free ? 5 : 2.5;
+    case 'searchToExile':
+      return 3.5;
+    case 'restToHand':
+      return 4;
+    case 'transform':
+      return 2;
+    case 'returnSelf': {
+      if (effect.destination === 'hand') return 2.4;
+      const { power = 0, toughness = 0 } = faceOf(source);
+      return (power * 1.1 + toughness * 0.7 + manaValueOf(source) * 0.3) * (effect.unearth ? 0.6 : 1);
+    }
+    case 'handAtEnd': {
+      // Paying life for cards is great until your hand is full or your life runs low.
+      const { life, hand, exile } = game.players[me];
+      const onTheWay = exile.filter((id) => game.cards[id].handAtEnd === me).length;
+      return life > 15 && hand.length + onTheWay < 7 ? 2.4 : -10;
+    }
     case 'pay':
       return -costValue(effect.mana);
     case 'search':

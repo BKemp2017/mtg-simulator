@@ -45,7 +45,8 @@ export function useCardActions(options: Options) {
 
   const playCard = (id: number, face = 0) => {
     const card = game.cards[id];
-    const { types, cost, script } = getDef(card.def).faces[face];
+    const { types, script } = getDef(card.def).faces[face];
+    const cost = manaCostOf(game, ME, card, face);
     if (types.includes('Land')) return act((game) => playLand(game, ME, id, face));
     const verdict = canCast(game, ME, id, face);
     if (!verdict.ok) return say(verdict.why);
@@ -59,7 +60,7 @@ export function useCardActions(options: Options) {
     if (!cost.includes('X')) return act((game) => cast(game, ME, id, { face }));
     chooseX({
       card: id,
-      most: largestX(manaCostOf(game, ME, card, face)),
+      most: largestX(cost),
       finish: (x) => (game) => cast(game, ME, id, { face, x }),
     });
   };

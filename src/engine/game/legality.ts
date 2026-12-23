@@ -4,6 +4,7 @@ import { planMana } from '../mana.ts';
 import { faceOf, isType, statics } from '../state.ts';
 import type { Activated, Card, Game } from '../types.ts';
 import { canPayExtras, crewFor, manaCostOf } from './costs.ts';
+import { usableElsewhere, wayToPlay } from './playFrom.ts';
 import { hasTargets, legalTargets } from './targets.ts';
 
 export const sorceryTime = (game: Game, playerId: number) =>
@@ -34,11 +35,17 @@ export type Verdict = { ok: true } | { ok: false; why: string };
 
 const refuse = (why: string): Verdict => ({ ok: false, why });
 
+/** Mayhem is easy to miss: it only works on the turn the card was discarded. */
+const cantFromHere = (card: Card) =>
+  card.zone === 'graveyard' && faceOf(card).script.mayhem
+    ? 'Mayhem only works on the turn you discarded it.'
+    : null;
+
 export function canPlayLand(game: Game, playerId: number, id: number, face = 0): Verdict {
   const card = game.cards[id];
   if (!getDef(card.def).faces[face]?.types.includes('Land')) return refuse('Not a land.');
-  if (card.zone !== 'hand' || card.owner !== playerId)
-    return refuse('You can only play lands from your hand.');
+  if (!wayToPlay(game, playerId, card, face))
+    return refuse(cantFromHere(card) ?? 'You can only play lands from your hand.');
   if (!sorceryTime(game, playerId)) return refuse('Lands can only be played in your own main phase.');
   if (landsLeft(game, playerId) <= 0) return refuse("You've already played a land this turn.");
   return { ok: true };
@@ -48,8 +55,8 @@ export function canCast(game: Game, playerId: number, id: number, face = 0, x = 
   const card = game.cards[id];
   const cardFace = getDef(card.def).faces[face];
   if (!cardFace || cardFace.types.includes('Land')) return refuse('Lands are played, not cast.');
-  if (card.owner !== playerId || (card.zone !== 'hand' && card.zone !== 'command'))
-    return refuse("You can't cast that from there.");
+  if (!wayToPlay(game, playerId, card, face))
+    return refuse(cantFromHere(card) ?? "You can't cast that from there.");
   if (!hasTiming(game, playerId))
     return refuse(
       game.active === playerId
@@ -131,10 +138,15 @@ export function canActivate(game: Game, playerId: number, id: number, i: number,
 }
 
 export function instantsReady(game: Game, playerId: number): boolean {
-  return game.players[playerId].hand.some((id) => {
+  const ids = [...game.players[playerId].hand, ...usableElsewhere(game, playerId)];
+  return ids.some((id) => {
     const card = game.cards[id];
     const face = faceOf(card);
-    if (!isInstant(game, card) || !planMana(game, playerId, manaCostOf(game, playerId, card), 0))
+    if (
+      !isInstant(game, card) ||
+      !wayToPlay(game, playerId, card) ||
+      !planMana(game, playerId, manaCostOf(game, playerId, card), 0)
+    )
       return false;
     return !(face.types.includes('Instant') && !hasTargets(game, face.script.spell, playerId, id));
   });

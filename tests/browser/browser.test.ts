@@ -248,3 +248,46 @@ describe('on a phone', () => {
       expect(await page.locator('.side.open').count()).toBe(0);
     }));
 });
+
+describe('cards you can play from exile', () => {
+  for (const [device, options] of [
+    ['computer', DESKTOP],
+    ['phone', PHONE],
+  ] as const)
+    it(`sit next to your hand on a ${device}, and open with a way to play them`, () =>
+      withPage(options, async (page) => {
+        await startGame(page);
+        // Change the saved game: exile a card from hand and allow it to be played, then carry on.
+        const name = await page.evaluate(() => {
+          const key = Object.keys(localStorage).find((each) => each.includes('game.v3'))!;
+          const saved = JSON.parse(localStorage.getItem(key)!);
+          const me = saved.game.players[0];
+          const id = me.hand.pop();
+          me.exile.push(id);
+          const card = saved.game.cards[id];
+          card.zone = 'exile';
+          card.playable = { player: 0, until: 'always', since: 1, source: id };
+          const hiddenId = me.library.pop();
+          me.exile.push(hiddenId);
+          Object.assign(saved.game.cards[hiddenId], { zone: 'exile', faceDown: true });
+          addEventListener('pagehide', () => localStorage.setItem(key, JSON.stringify(saved)));
+          localStorage.setItem(key, JSON.stringify(saved));
+          return id as number;
+        });
+        await page.reload();
+        await button(page, /^Continue/).click();
+        const exiled = page.locator('.hand .elsewhere');
+        expect(await exiled.count()).toBe(1);
+        expect(await exiled.innerText()).toContain('Exile');
+        await exiled.click();
+        const menu = page.locator('.menu');
+        expect(await menu.getByRole('button', { name: /^(Play|Cast) / }).count()).toBe(1);
+        await page.keyboard.press('Escape');
+        await page
+          .locator('.seat.mine')
+          .getByRole('button', { name: /^Exile/ })
+          .click();
+        expect(await page.locator('.facedown').count()).toBe(1);
+        expect(name).toBeGreaterThan(0);
+      }));
+});

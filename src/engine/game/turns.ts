@@ -14,6 +14,7 @@ import type { Game, Phase, Player } from '../types.ts';
 import { combatDamage, endCombat } from './combat.ts';
 import { instantsReady } from './legality.ts';
 import { say } from './log.ts';
+import { endPermissions } from './playFrom.ts';
 import { ask } from './prompts.ts';
 import { emptyPool, freeMulligans } from './setup.ts';
 import { asTargets } from './targets.ts';
@@ -145,6 +146,10 @@ const PHASES: Record<Phase, (game: Game, player: Player) => boolean> = {
     enterPhase(game, 'draw');
     if (hasHand(player)) {
       const skipsDraw = game.turn === 1 && game.mode === 'duel'; // 103.8a
+      const noDrawStep = statics(game).some(
+        ({ source, ability }) => ability.kind === 'skipDraw' && source.controller === player.id,
+      );
+      if (noDrawStep) return true;
       if (!skipsDraw) drawCards(game, game.active, 1);
       fireTriggers(game, 'draw', { player: game.active });
     }
@@ -192,6 +197,7 @@ const PHASES: Record<Phase, (game: Game, player: Player) => boolean> = {
       game.stage = 1;
       fireTriggers(game, 'end', { player: game.active });
       sendTokensAway(game);
+      takeFromExile(game, player);
       return true;
     }
     return (
@@ -262,6 +268,14 @@ function hasPossibleBlock(game: Game, defender: number): boolean {
   );
 }
 
+/** Necropotence: the cards you paid life for arrive now. */
+function takeFromExile(game: Game, player: Player) {
+  const ids = player.exile.filter((id) => game.cards[id].handAtEnd === player.id);
+  for (const id of ids) move(game, id, 'hand');
+  if (ids.length)
+    say(game, player.id, `puts ${ids.length} exiled card${ids.length > 1 ? 's' : ''} into their hand.`);
+}
+
 /** "Exile it at the beginning of the next end step." */
 function sendTokensAway(game: Game) {
   for (const card of permanents(game)) {
@@ -295,6 +309,7 @@ function cleanup(game: Game, player: Player): boolean {
     });
     return true;
   }
+  endPermissions(game);
   // 514.2: damage and "until end of turn" effects wear off together.
   for (const card of permanents(game)) {
     card.damage = 0;

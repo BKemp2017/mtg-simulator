@@ -13,6 +13,7 @@ import {
   endMainPhase,
   manaCostOf,
   playLand,
+  usableElsewhere,
 } from '../game.ts';
 import type { Verdict } from '../game.ts';
 import { manaAvailable, manaSources, planMana } from '../mana.ts';
@@ -97,17 +98,18 @@ export function rankActions(game: Game, playerId: number): Ranked[] {
   const ranked: Ranked[] = [
     { action: { type: 'pass' }, score: 1, why: 'Nothing else here is worth the mana right now.' },
   ];
-  for (const id of player.hand)
+  const elsewhere = usableElsewhere(game, playerId);
+  for (const id of [...player.hand, ...elsewhere])
     for (const face of facesOf(game.cards[id]))
       if (canPlayLand(game, playerId, id, face).ok) ranked.push(rateLand(situation, id, face));
 
-  for (const id of [...player.hand, ...player.command])
+  for (const id of [...player.hand, ...player.command, ...elsewhere])
     for (const face of facesOf(game.cards[id])) {
       const choice = rateCast(situation, id, face);
       if (choice) ranked.push(choice);
     }
 
-  for (const id of [...player.battlefield, ...player.hand]) {
+  for (const id of [...player.battlefield, ...player.hand, ...elsewhere]) {
     const card = game.cards[id];
     for (const { ability, index } of abilitiesOf(game, card)) {
       if (!canActivate(game, playerId, id, index).ok) continue;
@@ -187,7 +189,7 @@ function rateCast(situation: Situation, id: number, faceIndex: number): Ranked |
   if (face.types.includes('Land')) return null;
   const cost = manaCostOf(game, playerId, card, faceIndex);
   let x = 0;
-  if (face.cost.includes('X')) {
+  if (cost.includes('X')) {
     while (x < 20 && planMana(game, playerId, cost, x + 1)) x++;
     if (!x) return null;
   } else if (face.script.additionalCost?.life === 'X') x = bestLifeToPay(situation, card, face);
@@ -196,6 +198,10 @@ function rateCast(situation: Situation, id: number, faceIndex: number): Ranked |
   const price = costValue(cost) + x;
   const spell: SpellOption = { ...situation, card, face, price, x };
   let { score, why } = rateSpell(spell);
+  if (score > 0 && (card.zone === 'exile' || card.zone === 'graveyard')) {
+    score += 1.5; // it's an extra card, and it may not be there later
+    why = `You can cast it from ${card.zone === 'exile' ? 'exile' : 'your graveyard'}, so it's like having an extra card. ${why}`;
+  }
   if (score > 0) {
     score += price * 0.8;
     if (price >= mana - 1 && price > 1)
@@ -348,7 +354,8 @@ function rateUse(situation: Situation, card: Card, ability: Activated): Rating {
   }
   if (effects[0]?.op === 'crew') return NOT_NOW;
   const { script, subtypes } = faceOf(card);
-  if (card.usedAbilities.some((used) => script.activated[used] === ability)) return NOT_NOW;
+  const usedAlready = card.usedAbilities.some((used) => script.activated[used] === ability);
+  if (usedAlready && !some('handAtEnd')) return NOT_NOW;
 
   const worth = totalWorth(game, effects, playerId, card.id);
   if (cost.loyalty !== undefined)

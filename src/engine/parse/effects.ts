@@ -1,7 +1,9 @@
 // Reads whole sentences and paragraphs, and decides which parts have to be done by hand.
-import type { Effect, Reference } from '../types.ts';
+import type { Effect, Reference, TargetSpec } from '../types.ts';
 import type { Context } from './amounts.ts';
 import { clauseOf } from './clauses.ts';
+import { parseFilter } from './filters.ts';
+import { addToCastNow, addToExile } from './exile.ts';
 import { capitalize, readKeywords } from './words.ts';
 
 const PRONOUN = /\b(?:it|its|them|they|those|that (?:creature|permanent|artifact|token|card|land)(?:'s)?)\b/i;
@@ -101,10 +103,27 @@ export function parseEffects(text: string, trigger = false, it: Reference = 'sel
     .filter(Boolean);
   for (const [i, sentence] of sentences.entries()) {
     context.who = 'you';
-    if (addToCopy(effects, sentence)) continue;
+    if (addToCopy(effects, sentence) || addToExile(effects, sentence) || addToCastNow(effects, sentence))
+      continue;
     const ifYouDo = sentence.match(/^(?:If|When) you do, (.+)$/i)?.[1];
     const choice = effects.at(-1);
+    const ifCast = sentence.match(/^If you cast a spell this way, (.+)$/i)?.[1];
+    if (ifCast && choice?.op === 'castNow') {
+      const after = readSentence(tidy(ifCast), context);
+      if (after) {
+        choice.after = after;
+        continue;
+      }
+    }
+    if (ifYouDo && choice?.op === 'sacrificeIt') {
+      const after = readSentence(tidy(ifYouDo), context);
+      if (after) {
+        choice.after = after;
+        continue;
+      }
+    }
     if (ifYouDo && choice?.op === 'may') {
+      if (addToExile(effects, ifYouDo)) continue;
       const followUp = readSentence(tidy(ifYouDo), context);
       choice.effects = [...choice.effects, ...(followUp ?? [{ op: 'manual' as const, text: ifYouDo }])];
       if (!followUp) ready = false;
@@ -158,6 +177,9 @@ const othersDependOn = (sentence: string, later: string[]) =>
   /\b(if|instead|unless|would|this way|those|repeat|copy|until)\b/i.test(sentence) ||
   /\b(that|it|them|they)\b/i.test(later.join(' '));
 
+const CAST_FROM_GRAVEYARD =
+  /^you may cast target (.+? card)( with mana value less than or equal to (?:his|her|its|~'s) power)? from your graveyard( without paying its mana cost)?\.?$/i;
+
 /** Reads one sentence, including "You may…". */
 function readOptional(sentence: string, context: Context): Effect[] | null {
   if (/^You may exert ~ as it attacks\.?$/i.test(sentence))
@@ -168,6 +190,14 @@ function readOptional(sentence: string, context: Context): Effect[] | null {
         text: 'Exert it? It hits harder now but stays tapped on your next untap step.',
       },
     ];
+  const castTarget = sentence.match(CAST_FROM_GRAVEYARD);
+  const what = castTarget && parseFilter(castTarget[1]);
+  if (castTarget && what) {
+    const [, , byPower, free] = castTarget;
+    const spec: TargetSpec = { graveyard: { filter: what, whose: 'you' }, min: 0, max: 1 };
+    if (byPower) spec.maxManaValue = { kind: 'stat', stat: 'power', of: 'self' };
+    return [{ op: 'castNow', spec, most: 1, free: !!free }];
+  }
   const youMay = sentence.match(/^you may (.+)$/i)?.[1];
   if (youMay) {
     const effects = readSentence(tidy(youMay), context);

@@ -15,6 +15,7 @@ import {
   statsOf,
 } from '../state.ts';
 import type { Card, Cost, Effect, Game, StackItem } from '../types.ts';
+import { wayToPlay } from './playFrom.ts';
 import { ask } from './prompts.ts';
 import { asTargets } from './targets.ts';
 import { fireOwnTriggers, fireTriggers } from './triggers.ts';
@@ -161,6 +162,7 @@ export function payExtras(game: Game, playerId: number, cost: Cost, self: Card, 
   }
   if (cost.discard === -1) {
     move(game, self.id, 'graveyard');
+    self.discardedOn = game.turn;
     countDiscard(game, playerId);
     fireOwnTriggers(game, 'cycled', self, { player: playerId, card: self });
     fireTriggers(game, 'discards', { player: playerId, card: self });
@@ -171,13 +173,15 @@ export function payExtras(game: Game, playerId: number, cost: Cost, self: Card, 
 /** What it costs right now, with commander tax and discounts. */
 export function manaCostOf(game: Game, playerId: number, card: Card, face = 0): string[] {
   const cardFace = getDef(card.def).faces[face];
-  const cost = cardFace.cost.slice();
+  const way = wayToPlay(game, playerId, card, face);
+  let cost = (way?.cost ?? cardFace.cost).slice();
   let discount = 0;
   if (card.zone === 'command') cost.push(String(2 * (game.players[playerId].timesCast[card.id] ?? 0)));
   for (const { source, ability } of statics(game))
     if (
       ability.kind === 'reduce' &&
       source.controller === playerId &&
+      (!ability.from || ability.from === card.zone) &&
       matches(game, card, ability.filter, playerId, source.id, true)
     )
       discount += ability.amount;
@@ -191,6 +195,7 @@ export function manaCostOf(game: Game, playerId: number, card: Card, face = 0): 
     cost[i] = String(+cost[i] - saved);
     discount -= saved;
   }
+  if (way?.anyMana) cost = cost.map((symbol) => (/^(?:\d+|X)$/.test(symbol) ? symbol : '1'));
   return cost;
 }
 

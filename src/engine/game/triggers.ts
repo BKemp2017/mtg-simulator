@@ -1,6 +1,6 @@
 // "Whenever", "when" and "at" abilities: noticing them and lining them up for the stack.
 import { countMatching, defenderPlayer, faceOf, livingPlayers, matches } from '../state.ts';
-import type { Card, Effect, Game, LastKnown, StackItem, Target, Trigger, TriggerOn } from '../types.ts';
+import type { Card, Effect, Game, LastKnown, StackItem, Target, Trigger, TriggerOn, Zone } from '../types.ts';
 
 interface GameEvent {
   card?: Card;
@@ -8,19 +8,24 @@ interface GameEvent {
   lastKnown?: LastKnown;
   def?: Target;
   combat?: boolean;
+  /** Where the card came from. */
+  from?: Zone;
+  /** How many counters of a kind it had, and has now. */
+  counters?: { kind: string; before: number; after: number };
 }
 
 /** Tells every card on the battlefield that something happened. Triggers wait until `pump` stacks them. */
 export function fireTriggers(game: Game, on: TriggerOn, event: GameEvent) {
-  for (const player of game.players)
-    for (const id of player.battlefield) {
-      const card = game.cards[id];
-      const triggers = faceOf(card).script.triggers;
-      for (const trigger of triggers) {
-        if (trigger.on === on && triggerApplies(game, card, trigger, event))
-          queueTrigger(game, card, trigger, event);
-      }
-    }
+  const notice = (id: number, zone?: 'graveyard') => {
+    const card = game.cards[id];
+    for (const trigger of faceOf(card).script.triggers)
+      if (trigger.on === on && trigger.zone === zone && triggerApplies(game, card, trigger, event))
+        queueTrigger(game, card, trigger, event);
+  };
+  for (const player of game.players) {
+    for (const id of player.battlefield) notice(id);
+    for (const id of player.graveyard) notice(id, 'graveyard');
+  }
 }
 
 function triggerApplies(game: Game, card: Card, trigger: Trigger, event: GameEvent): boolean {
@@ -32,7 +37,11 @@ function triggerApplies(game: Game, card: Card, trigger: Trigger, event: GameEve
   if (trigger.on === 'sacrificed' && event.player !== card.controller) return false;
   if (trigger.combatOnly && !event.combat) return false;
   if (trigger.oncePerTurn && card.triggered?.includes(trigger.text)) return false;
-  if (trigger.nth && trigger.nth !== timesThisTurn(game, card, trigger, event)) return false;
+  if (trigger.from && trigger.from !== event.from) return false;
+  if (trigger.counter) {
+    const { kind, before, after } = event.counters!;
+    if (kind !== trigger.counter || before >= trigger.nth! || after < trigger.nth!) return false;
+  } else if (trigger.nth && trigger.nth !== timesThisTurn(game, card, trigger, event)) return false;
   if (trigger.attacksYou && !(event.def?.kind === 'player' && event.def.id === card.controller)) return false;
   if (trigger.subject === 'self') {
     if (event.card?.id !== card.id) return false;

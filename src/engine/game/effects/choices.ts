@@ -21,12 +21,19 @@ function canPayFor(run: EffectRun, effects: Effect[]): boolean {
 }
 
 /** "You may put a creature card from your hand…" needs such a card in hand. */
-const hasCardsFor = ({ game, player }: EffectRun, effects: Effect[]) =>
-  effects.every(
-    (effect) =>
-      effect.op !== 'fromHand' ||
-      player.hand.some((id) => matches(game, game.cards[id], effect.filter, player.id)),
-  );
+const hasCardsFor = ({ game, item, player }: EffectRun, effects: Effect[]) =>
+  effects.every((effect) => {
+    switch (effect.op) {
+      case 'fromHand':
+        return player.hand.some((id) => matches(game, game.cards[id], effect.filter, player.id));
+      case 'exileCause':
+        return game.cards[item.cause?.card ?? -1]?.zone === 'graveyard';
+      case 'returnSelf':
+        return game.cards[item.card].zone === 'graveyard';
+      default:
+        return true;
+    }
+  });
 
 export function youMay(run: EffectRun, effect: EffectOf<'may'>): Outcome {
   const { game, item, name, reply, source } = run;

@@ -3,6 +3,7 @@ import {
   amountOf,
   faceOf,
   livingPlayers,
+  manaValueOf,
   matches,
   nameOf,
   opponents,
@@ -18,6 +19,7 @@ import { ask } from './prompts.ts';
 export function targetSpecOf(effect: Effect): TargetSpec | null {
   if ('to' in effect && effect.to && (effect.to as Selector).sel === 'target')
     return (effect.to as Extract<Selector, { sel: 'target' }>).spec;
+  if (effect.op === 'castNow') return effect.spec ?? null;
   if (effect.op === 'copyToken') return effect.of.sel === 'target' ? effect.of.spec : null;
   if (effect.op === 'returnFromGraveyard' || effect.op === 'counter') return effect.spec;
   const who =
@@ -51,11 +53,19 @@ export function legalTargets(game: Game, spec: TargetSpec, you: number, sourceId
         continue;
       out.push({ kind: 'card', id: card.id });
     }
+  const most =
+    spec.maxManaValue && sourceId !== undefined
+      ? amountOf(game, spec.maxManaValue, you, game.cards[sourceId])
+      : Infinity;
   if (spec.graveyard)
     for (const player of game.players)
       if (spec.graveyard.whose === 'any' || player.id === you)
         for (const id of player.graveyard)
-          if (matches(game, game.cards[id], spec.graveyard.filter, you)) out.push({ kind: 'card', id });
+          if (
+            manaValueOf(game.cards[id]) <= most &&
+            matches(game, game.cards[id], spec.graveyard.filter, you)
+          )
+            out.push({ kind: 'card', id });
   if (spec.spell)
     for (const item of game.stack)
       if (

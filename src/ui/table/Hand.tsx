@@ -1,23 +1,28 @@
 // The cards in your hand.
 import type { CSSProperties } from 'react';
+import { usableElsewhere } from '../../engine/game.ts';
 import { nameOf } from '../../engine/state.ts';
 import type { Player } from '../../engine/types.ts';
 import { CardImage } from '../Card.tsx';
 import { classes, useCardEvents, useTable } from './TableContext.ts';
 
 export function Hand({ player }: { player: Player }) {
-  const { phone } = useTable();
+  const { game, phone } = useTable();
+  const elsewhere = player.lost ? [] : usableElsewhere(game, player.id);
   // There's no room for the command zone on a phone, so your commander sits next to your hand.
   const commanders = phone && !player.lost ? player.command : [];
   return (
-    <section className="hand" style={{ '--n': player.hand.length } as CSSProperties}>
+    <section className="hand" style={{ '--n': player.hand.length + elsewhere.length } as CSSProperties}>
       {commanders.map((id) => (
         <CommanderInHand key={id} id={id} tax={2 * (player.timesCast[id] ?? 0)} />
       ))}
       {player.hand.map((id) => (
         <CardInHand key={id} id={id} />
       ))}
-      {!player.hand.length && <p className="dim">Your hand is empty.</p>}
+      {elsewhere.map((id) => (
+        <CardElsewhere key={id} id={id} />
+      ))}
+      {!player.hand.length && !elsewhere.length && <p className="dim">Your hand is empty.</p>}
     </section>
   );
 }
@@ -34,6 +39,24 @@ function CommanderInHand({ id, tax }: { id: number; tax: number }) {
     >
       <CardImage def={game.cards[id].def} />
       <em>Commander{tax > 0 ? ` +${tax}` : ''}</em>
+    </button>
+  );
+}
+
+/** A card in your graveyard or in exile that you're allowed to use. It sits next to your hand. */
+function CardElsewhere({ id }: { id: number }) {
+  const { game, highlighted, isOutlined } = useTable();
+  const events = useCardEvents()(id);
+  const where = game.cards[id].zone === 'exile' ? 'Exile' : 'Graveyard';
+  return (
+    <button
+      data-ids={`c${id}`}
+      className={classes('hc elsewhere', isOutlined(id) && 'can', highlighted.has(id) && 'hint')}
+      {...events}
+      aria-label={`${where}: ${nameOf(game, id)}`}
+    >
+      <CardImage def={game.cards[id].def} />
+      <em>{where}</em>
     </button>
   );
 }

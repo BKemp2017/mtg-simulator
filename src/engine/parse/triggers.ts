@@ -20,6 +20,8 @@ interface Event {
   alsoOn?: TriggerOn;
   /** "Your second card each turn" */
   nth?: number;
+  counter?: string;
+  from?: Trigger['from'];
 }
 
 const PHASES: [RegExp, TriggerOn, 'you' | 'opponent' | 'any'][] = [
@@ -53,7 +55,17 @@ const whoseTurn = (text: string) => {
 };
 const VERBS: Record<string, TriggerOn> = { enters: 'enters', dies: 'dies', attacks: 'attacks' };
 
-const ORDER: Record<string, number> = { first: 1, second: 2, third: 3 };
+const ORDER: Record<string, number> = {
+  first: 1,
+  second: 2,
+  third: 3,
+  fourth: 4,
+  fifth: 5,
+  sixth: 6,
+  seventh: 7,
+  eighth: 8,
+  tenth: 10,
+};
 
 /** Tried in order. Each one describes the words between "Whenever" and the first comma. */
 const EVENTS: [RegExp, (match: RegExpMatchArray) => Event | null][] = [
@@ -64,6 +76,22 @@ const EVENTS: [RegExp, (match: RegExpMatchArray) => Event | null][] = [
   [/^~ enters(?: the battlefield)? or dies/i, () => ({ on: 'enters', subject: 'self', alsoOn: 'dies' })],
   [/^~ enters(?: the battlefield)?(?=,)/i, () => ({ on: 'enters', subject: 'self' })],
   [/^~ (?:dies|is put into a graveyard from the battlefield)(?=,)/i, () => ({ on: 'dies', subject: 'self' })],
+  [/^~ enters from (?:a|your) graveyard(?=,)/i, () => ({ on: 'enters', subject: 'self', from: 'graveyard' })],
+  [/^you play a card from exile(?=,)/i, () => ({ on: 'played', turn: 'you', from: 'exile' })],
+  [
+    /^your commander (enters or attacks|enters|attacks|dies)(?=,)/i,
+    ([, verb]) => ({
+      on: VERBS[verb] ?? 'enters',
+      subject: { commander: true, controller: 'you' },
+      it: 'cause',
+      ...(/ or /.test(verb) && { alsoOn: 'attacks' }),
+    }),
+  ],
+  [
+    /^the (\w+) (\w+) counter is put on ~(?=,)/i,
+    ([, which, counter]) =>
+      ORDER[which] ? { on: 'counterReached', subject: 'self', nth: ORDER[which], counter } : null,
+  ],
   [/^~ attacks(?: a player| an opponent)?(?=,)/i, () => ({ on: 'attacks', subject: 'self' })],
   [/^~ blocks(?=,)/i, () => ({ on: 'blocks', subject: 'self' })],
   [
@@ -184,9 +212,9 @@ export function parseTriggers(line: string): Trigger[] | null {
   const { event, length } = found;
   let body = rest.slice(length).replace(/^,\s*/, '');
 
-  // These work from the graveyard, where the engine doesn't look for triggers.
+  // "Return this card from your graveyard": it works from there, and nowhere else.
   const diedItself = event.on === 'dies' && event.subject === 'self';
-  if (/\breturn (?:this card|~) from your graveyard\b/i.test(body) && !diedItself) return null;
+  const fromGraveyard = /\breturn (?:this card|~) from your graveyard\b/i.test(body) && !diedItself;
 
   // "if you control two or more Goblins, ..."
   let condition: Trigger['condition'];
@@ -207,6 +235,8 @@ export function parseTriggers(line: string): Trigger[] | null {
   const usesX = JSON.stringify(read.effects).includes('"kind":"x"');
   const { effects, ready } = hasOtherCondition || usesX ? { effects: byHand, ready: false } : read;
 
+  if (fromGraveyard && !ready) return null;
+
   const trigger: Trigger = {
     on: event.on,
     text: line,
@@ -219,6 +249,9 @@ export function parseTriggers(line: string): Trigger[] | null {
     ...(event.attacksYou && { attacksYou: true }),
     ...(oncePerTurn && { oncePerTurn }),
     ...(event.nth && { nth: event.nth }),
+    ...(event.counter && { counter: event.counter }),
+    ...(event.from && { from: event.from }),
+    ...(fromGraveyard && { zone: 'graveyard' }),
     ready,
     batch: /^(?:(?:you|an opponent) discards? )?one or more/i.test(rest),
   };

@@ -979,6 +979,17 @@ textarea {
   translate: 0 -10px;
   z-index: 5;
 }
+.hand .hc.elsewhere > .ci {
+  filter: saturate(0.75);
+}
+.facedown {
+  aspect-ratio: 488/680;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  border: 2px dashed currentcolor;
+  opacity: 0.6;
+}
 .hc.can > .ci {
   box-shadow: 0 0 0 3px var(--go);
   border-radius: 7px;

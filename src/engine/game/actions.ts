@@ -2,6 +2,8 @@
 import { faceOf, nameOf } from '../state.ts';
 import type { Game } from '../types.ts';
 import { crewFor, manaCostOf, payExtras, payMana } from './costs.ts';
+import { castSpell } from './casting.ts';
+import { wayToPlay } from './playFrom.ts';
 import type { Verdict } from './legality.ts';
 import { canActivate, canCast, canPlayLand } from './legality.ts';
 import { say } from './log.ts';
@@ -14,8 +16,15 @@ export function playLand(game: Game, playerId: number, id: number, face = 0): Ve
   const verdict = canPlayLand(game, playerId, id, face);
   if (!verdict.ok) return verdict;
   game.players[playerId].landsPlayed++;
+  const from = game.cards[id].zone;
   move(game, id, 'battlefield', { controller: playerId, face });
-  say(game, playerId, `plays ${nameOf(game, id)}${game.cards[id].tapped ? ' (tapped)' : ''}.`, id);
+  say(
+    game,
+    playerId,
+    `plays ${nameOf(game, id)}${game.cards[id].tapped ? ' (tapped)' : ''}${from === 'hand' ? '' : ` from ${from === 'exile' ? 'exile' : 'the graveyard'}`}.`,
+    id,
+  );
+  fireTriggers(game, 'played', { card: game.cards[id], player: playerId, from });
   pump(game);
   return { ok: true };
 }
@@ -31,37 +40,9 @@ export function cast(
   const card = game.cards[id];
   const face = o.face ?? 0;
   const cost = manaCostOf(game, playerId, card, face);
+  const { exileAfter } = wayToPlay(game, playerId, card, face) ?? {};
   if (game.pending?.kind === 'respond') game.pending = null;
-  const from = card.zone;
-  payMana(game, playerId, cost, o.x ?? 0);
-  if (from === 'command') game.players[playerId].timesCast[id]++;
-  move(game, id, 'stack');
-  card.face = face;
-  card.controller = playerId;
-  const cardFace = faceOf(card);
-  const perm = !cardFace.types.includes('Instant') && !cardFace.types.includes('Sorcery');
-  const item = stackItem(
-    game,
-    'spell',
-    card,
-    perm
-      ? cardFace.script.enchant
-        ? [{ op: 'attach', to: { sel: 'target', spec: cardFace.script.enchant } }]
-        : []
-      : cardFace.script.spell.length
-        ? cardFace.script.spell
-        : cardFace.script.unread.length
-          ? [{ op: 'manual', text: cardFace.text }]
-          : [],
-    cardFace.text,
-  );
-  item.x = o.x ?? 0;
-  game.stack.push(item);
-  say(game, playerId, `casts ${cardFace.name}${o.x ? ` with X = ${o.x}` : ''}.`, id);
-  if (cardFace.script.additionalCost) payExtras(game, playerId, cardFace.script.additionalCost, card, item);
-  const player = game.players[playerId];
-  player.castThisTurn = [...(player.castThisTurn ?? []), id];
-  fireTriggers(game, 'cast', { card, player: playerId });
+  castSpell(game, playerId, card, { cost, face, x: o.x, exileAfter });
   pump(game);
   return { ok: true };
 }

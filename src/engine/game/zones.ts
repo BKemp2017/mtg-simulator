@@ -45,6 +45,12 @@ const freshState = () => ({
   spentAbilities: undefined,
   skipUntap: false,
   atEnd: undefined,
+  unearthed: undefined,
+  exileAfter: undefined,
+  discardedOn: undefined,
+  playable: undefined,
+  faceDown: undefined,
+  handAtEnd: undefined,
   crewed: false,
   askCommandZone: false,
   shockLife: 0,
@@ -93,6 +99,8 @@ export function move(game: Game, id: number, to: Zone, options: MoveOptions = {}
   const wasInPlay = from === 'battlefield';
   game.version++;
   if (wasInPlay && to === 'graveyard' && card.counters.finality > 0) to = 'exile'; // 122.1h
+  if (wasInPlay && card.unearthed) to = 'exile'; // 702.84a
+  if (from === 'stack' && card.exileAfter && to !== 'battlefield') to = 'exile'; // 702.34a
   leaveZone(game, card);
   if (wasInPlay) detachFrom(game, id);
   if (card.token && to !== 'battlefield') {
@@ -104,7 +112,7 @@ export function move(game: Game, id: number, to: Zone, options: MoveOptions = {}
   const isDraw = from === 'library' && to === 'hand';
   if (card.commander && game.phase !== 'setup' && isCommanderChoice(to) && !isDraw)
     card.askCommandZone = true;
-  if (to === 'battlefield') return enterBattlefield(game, card, options);
+  if (to === 'battlefield') return enterBattlefield(game, card, options, from);
   if (to === 'stack' || to === 'gone') return;
   card.face = 0;
   card.controller = card.owner;
@@ -125,7 +133,7 @@ function detachFrom(game: Game, id: number) {
     }
 }
 
-function enterBattlefield(game: Game, card: Card, options: MoveOptions) {
+function enterBattlefield(game: Game, card: Card, options: MoveOptions, from: Zone) {
   card.controller = options.controller ?? card.controller;
   if (options.face !== undefined) card.face = options.face;
   game.players[card.controller].battlefield.push(card.id);
@@ -143,7 +151,7 @@ function enterBattlefield(game: Game, card: Card, options: MoveOptions) {
     card.counters[counters.kind] =
       (card.counters[counters.kind] ?? 0) + amountOf(game, counters.amount, card.controller, card);
   game.version++;
-  fireTriggers(game, 'enters', { card });
+  fireTriggers(game, 'enters', { card, from });
 }
 
 /** Showing a card costs nothing, so the game does it whenever you hold one. */
@@ -266,5 +274,6 @@ export function discard(game: Game, playerId: number, id: number) {
   say(game, playerId, `discards ${nameOf(game, id)}.`, id);
   countDiscard(game, playerId);
   move(game, id, 'graveyard');
+  game.cards[id].discardedOn = game.turn;
   fireTriggers(game, 'discards', { player: playerId, card: game.cards[id] });
 }

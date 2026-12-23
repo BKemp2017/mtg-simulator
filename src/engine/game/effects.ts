@@ -4,6 +4,7 @@ import { faceOf, lastKnownOf } from '../state.ts';
 import type { Effect, Game, StackItem } from '../types.ts';
 import * as cards from './effects/cards.ts';
 import * as choices from './effects/choices.ts';
+import * as exile from './effects/exile.ts';
 import { insertEffects } from './effects/insert.ts';
 import * as onPermanents from './effects/permanents.ts';
 import * as onPlayers from './effects/players.ts';
@@ -60,11 +61,20 @@ const HANDLERS: { [Op in Effect['op']]: (run: EffectRun, effect: EffectOf<Op>) =
   copyToken: onPermanents.copyToken,
   forEachOpponent: choices.forEachOpponent,
   pay: choices.pay,
+  exileTop: exile.exileTop,
+  exileCause: exile.exileCause,
+  searchToExile: exile.searchToExile,
+  mayPlay: exile.mayPlay,
+  handAtEnd: exile.handAtEnd,
+  restToHand: exile.restToHand,
+  castNow: exile.castNow,
+  returnSelf: exile.returnSelf,
+  transform: exile.transform,
   noop: nothing,
 };
 
 /** Goldfish dummies and the horde have no hand or library to speak of. */
-const NEEDS_A_REAL_PLAYER = ['draw', 'discard', 'search', 'scry'];
+const NEEDS_A_REAL_PLAYER = ['draw', 'discard', 'search', 'scry', 'exileTop', 'searchToExile'];
 
 /** Runs one effect. Returns false when it needs an answer from a player first. */
 export function runEffect(game: Game, item: StackItem, index: number): boolean {
