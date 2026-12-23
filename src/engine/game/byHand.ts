@@ -70,7 +70,7 @@ function describeHandChange(game: Game, change: HandChange, card: string): strin
     case 'setLife':
       return `${who} set to ${change.amount} life`;
     case 'draw':
-      return `${who} draws ${change.amount}`;
+      return `${who} draws ${change.amount === 1 ? 'an extra card' : `${change.amount} extra cards`}`;
     case 'mill':
       return `${who} mills ${change.amount}`;
     case 'shuffle':
@@ -181,7 +181,7 @@ export function changeByHand(game: Game, change: HandChange) {
       break;
   }
   game.version++;
-  if (change.change !== 'draw' && change.change !== 'mill')
+  if (change.change !== 'mill')
     say(
       game,
       'player' in change ? change.player : (game.cards[(change as { id: number }).id]?.controller ?? 0),

@@ -33,7 +33,7 @@ export function PlayerMenu({ player: id, x, y }: { player: number; x: number; y:
         </ByHand>
       </div>
       <ByHand change="draw" player={id} amount={1}>
-        Draw a card
+        Draw an extra card
       </ByHand>
       <ByHand change="mill" player={id} amount={1}>
         Mill a card

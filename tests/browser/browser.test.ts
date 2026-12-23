@@ -81,13 +81,17 @@ describe('on a computer', () => {
       }
     }));
 
-  it('changes life, draws, makes tokens, and undoes all of it', () =>
+  it('changes life, draws by hand, makes tokens, and undoes all of it', () =>
     withPage(DESKTOP, async (page) => {
       await startGame(page);
       const cardsBefore = await page.locator('.hand .hc').count();
       await button(page, 'Gain 1 life').click();
       expect(await life(page)).toBe(41);
-      await button(page, 'Draw').click();
+      // Drawing extra cards isn't a normal move, so there's no button for it on the table.
+      expect(await button(page, 'Draw').count()).toBe(0);
+      await page.locator('.mine .more').click();
+      await button(page, 'Draw an extra card').click();
+      expect(await page.locator('.log').innerText()).toContain('By hand: you draw an extra card.');
       expect(await page.locator('.hand .hc').count()).toBe(cardsBefore + 1);
       await button(page, '+ Treasure').click();
       expect(await page.locator('.mine .pc[aria-label^="Treasure"]').count()).toBe(1);

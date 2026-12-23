@@ -108,7 +108,7 @@ When a game ends, the window shows how it went and up to three turns where a dif
 
 - **Click or drag** a card to play it. Cards you can play right now have a teal outline, unless coaching is off. Clicking one you can't play tells you why.
 - **Right-click** any card for its abilities, tapping for mana, and changes by hand.
-- **Life, library and tokens** sit next to your life total: `+` and `−`, Shuffle, Draw, + Treasure, and Tokens. Click the deck to look through it and take a card. Most cards do all of this for you.
+- **Life, library and tokens** sit next to your life total: `+` and `−`, Shuffle, + Treasure, and Tokens. Click the deck to look through it and take a card. To draw an extra card, use **Change by hand**. These ignore the rules, and the game does all of it for you when a card says to, so you only need them for cards it can't read.
 - **Hint** (or `H`) gives a nudge first, then the play and the reason. **Test it** plays out quick games from your position and compares your options.
 - **Undo** (or `Ctrl+Z`) goes back up to 60 decisions.
 - **Space** presses the main button.

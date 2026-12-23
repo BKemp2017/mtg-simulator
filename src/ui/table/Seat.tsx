@@ -177,12 +177,10 @@ function LibraryControls({ player }: { player: Player }) {
         ))}
         <b>{library.length}</b>
       </button>
-      <div>
+      <div role="group" aria-label="By hand">
+        <small title="The game does these for you. Use them only when a card needs help.">By hand</small>
         <button className="btn" onClick={() => changeByHand({ change: 'shuffle', player: id })}>
           Shuffle
-        </button>
-        <button className="btn" onClick={() => changeByHand({ change: 'draw', player: id, amount: 1 })}>
-          Draw
         </button>
         <button
           className="btn"
