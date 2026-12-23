@@ -4,6 +4,7 @@ import { usableElsewhere } from '../../engine/game.ts';
 import { nameOf } from '../../engine/state.ts';
 import type { Player } from '../../engine/types.ts';
 import { CardImage } from '../Card.tsx';
+import { Tile } from './Tile.tsx';
 import { classes, useCardEvents, useTable } from './TableContext.ts';
 
 export function Hand({ player }: { player: Player }) {
@@ -38,15 +39,15 @@ function CommanderInHand({ id, tax }: { id: number; tax: number }) {
       onClick={onClick}
       aria-label={`Commander: ${nameOf(game, id)}`}
     >
-      <CardImage def={game.cards[id].def} />
-      <em>Commander{tax > 0 ? ` +${tax}` : ''}</em>
+      <Tile def={game.cards[id].def} inHand />
+      {tax > 0 && <em>Costs {tax} more</em>}
     </button>
   );
 }
 
 /** A card in your graveyard or in exile that you're allowed to use. It sits next to your hand. */
 function CardElsewhere({ id }: { id: number }) {
-  const { game, highlighted, isOutlined } = useTable();
+  const { game, phone, highlighted, isOutlined } = useTable();
   const events = useCardEvents()(id);
   const { zone, suspended, counters } = game.cards[id];
   const where = suspended ? `Time ${counters.time}` : zone === 'exile' ? 'Exile' : 'Graveyard';
@@ -57,7 +58,7 @@ function CardElsewhere({ id }: { id: number }) {
       {...events}
       aria-label={`${where}: ${nameOf(game, id)}`}
     >
-      <CardImage def={game.cards[id].def} />
+      {phone ? <Tile def={game.cards[id].def} inHand /> : <CardImage def={game.cards[id].def} />}
       <em>{where}</em>
     </button>
   );
@@ -80,7 +81,7 @@ function CardInHand({ id }: { id: number }) {
       {...events}
       aria-label={`${nameOf(game, id)}${isPlayable(id) ? ', playable' : ''}`}
     >
-      <CardImage def={game.cards[id].def} />
+      {phone ? <Tile def={game.cards[id].def} inHand /> : <CardImage def={game.cards[id].def} />}
     </button>
   );
 }

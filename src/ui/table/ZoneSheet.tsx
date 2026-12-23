@@ -29,7 +29,7 @@ export function ZoneSheet({ player: id, zone, close }: ZoneSheetProps) {
       <header>
         <div>
           <h2>
-            {player.name}: {zone}
+            {player.name}: {zone === 'battlefield' ? 'on the table' : zone}
           </h2>
           {isLibrary && (
             <p className="dim">

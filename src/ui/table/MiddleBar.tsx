@@ -3,6 +3,7 @@ import { canAttack, nameOf } from '../../engine/state.ts';
 import { PHASES } from '../../engine/teach.ts';
 import type { MainButton } from './mainButton.ts';
 import { endTurn } from './mainButton.ts';
+import { goFullscreen, useCanGoFullscreen } from '../fullscreen.ts';
 import { MiniCard } from './MiniCard.tsx';
 import { useTable } from './TableContext.ts';
 import { ME } from './useGame.ts';
@@ -17,7 +18,7 @@ interface MiddleBarProps {
 }
 
 export function MiddleBar(props: MiddleBarProps) {
-  const { game } = useTable();
+  const { game, phone, decision } = useTable();
   return (
     <section className="mid">
       <ol className="track">
@@ -28,7 +29,7 @@ export function MiddleBar(props: MiddleBarProps) {
         ))}
       </ol>
       <div className="ticker" aria-live="polite">
-        {game.stack.length > 0 ? <Stack /> : <LastRivalMove />}
+        {game.stack.length > 0 ? <Stack /> : phone && decision ? <WhatToDo /> : <LastRivalMove />}
       </div>
       <Buttons {...props} />
     </section>
@@ -50,6 +51,19 @@ function Stack() {
   );
 }
 
+/** One line on what the game is waiting for. A computer has the panel on the right for this. */
+function WhatToDo() {
+  const { game, decision, prompt, coaching, isPlayable } = useTable();
+  const { hand, command } = game.players[ME];
+  let text = '';
+  if (prompt) text = prompt.title;
+  else if (decision?.kind === 'attack') text = 'Tap the creatures you want to attack with.';
+  else if (decision?.kind === 'block') text = 'Tap your blocker, then the attacker it blocks.';
+  else if (![...hand, ...command].some(isPlayable)) text = 'Nothing in your hand can be played now.';
+  else text = coaching === 'off' ? 'Your turn. Tap a card.' : 'Your turn. Tap an outlined card to play it.';
+  return <span className="todo">{text}</span>;
+}
+
 function LastRivalMove() {
   const { game } = useTable();
   const line = game.log.findLast((line) => line.card !== undefined && line.player !== ME);
@@ -66,6 +80,7 @@ function LastRivalMove() {
 
 function Buttons({ main, canUndo, undo, panelOpen, setPanelOpen }: MiddleBarProps) {
   const { game, phone, decision, selection, hints, act } = useTable();
+  const canGoFullscreen = useCanGoFullscreen();
   const selectAll = () =>
     selection.attackWith(game.players[ME].battlefield.filter((id) => canAttack(game, game.cards[id])));
   const showHint = () => {
@@ -75,7 +90,7 @@ function Buttons({ main, canUndo, undo, panelOpen, setPanelOpen }: MiddleBarProp
   return (
     <div className="acts">
       {phone && (
-        <>
+        <div className="tools">
           <button className="btn quiet" disabled={!canUndo} onClick={undo}>
             Undo
           </button>
@@ -84,10 +99,15 @@ function Buttons({ main, canUndo, undo, panelOpen, setPanelOpen }: MiddleBarProp
               Hint
             </button>
           )}
+          {canGoFullscreen && (
+            <button className="btn quiet" onClick={goFullscreen}>
+              Full screen
+            </button>
+          )}
           <button className="btn" onClick={() => setPanelOpen(!panelOpen)}>
             {panelOpen ? 'Close' : 'Log'}
           </button>
-        </>
+        </div>
       )}
       {decision?.kind === 'attack' && (
         <button className="btn" onClick={selectAll}>

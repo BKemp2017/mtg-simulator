@@ -238,12 +238,6 @@ export function Table({ setup, saved, onTitle, onExit, onAgain }: TableProps) {
           }}
         />
 
-        {phone && (
-          <div className="sideways">
-            <h2>Turn your phone sideways</h2>
-            <p className="dim">The table needs the wide view.</p>
-          </div>
-        )}
         <Arrows table={root} game={game} tick={tick} attacks={selection.attacks} blocks={selection.blocks} />
         {message && (
           <div className="toast" role="alert">

@@ -239,6 +239,38 @@ describe('on a phone', () => {
       expect(fits).toBe(true);
     }));
 
+  // Upright, sideways with the browser's bars showing, and sideways in full screen.
+  for (const [view, width, height] of [
+    ['upright', 412, 780],
+    ['sideways with bars', 803, 259],
+    ['sideways', 915, 412],
+  ] as const)
+    it(`shows readable cards and every button ${view}`, () =>
+      withPage({ ...PHONE, viewport: { width, height } }, async (page) => {
+        await startGame(page);
+        await page.locator('.hand .hc.can').first().tap();
+        await button(page, /^Play /).tap();
+        await page.locator('.mine .pc').waitFor();
+        expect(await page.locator('.todo').innerText()).not.toBe('');
+        const card = (await page.locator('.mine .pc').boundingBox())!;
+        expect(Math.min(card.width, card.height)).toBeGreaterThanOrEqual(55);
+        const outside = await page.evaluate(() =>
+          [...document.querySelectorAll('.acts .btn, .seat.mine .info button, .mine .pc')]
+            .filter((element) => {
+              const { left, top, right, bottom } = element.getBoundingClientRect();
+              return left < 0 || top < 0 || right > innerWidth + 1 || bottom > innerHeight + 1;
+            })
+            .map((element) => element.textContent),
+        );
+        expect(outside).toEqual([]);
+      }));
+
+  it('goes full screen when a game starts', () =>
+    withPage(PHONE, async (page) => {
+      await startGame(page);
+      expect(await page.evaluate(() => document.fullscreenElement !== null)).toBe(true);
+    }));
+
   it('slides the hint panel in and out', () =>
     withPage(PHONE, async (page) => {
       await startGame(page);

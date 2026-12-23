@@ -9,4 +9,5 @@ const subscribe = (onChange: () => void) => {
   smallTouchScreen.addEventListener('change', onChange);
   return () => smallTouchScreen.removeEventListener('change', onChange);
 };
+export const isPhone = () => smallTouchScreen.matches;
 export const usePhone = () => useSyncExternalStore(subscribe, () => smallTouchScreen.matches);

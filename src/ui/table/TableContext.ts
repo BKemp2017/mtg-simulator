@@ -10,7 +10,7 @@ import type { Move } from './useGame.ts';
 import type { HintTools } from './useHints.ts';
 import type { SelectionTools } from './useSelection.ts';
 
-export type BrowsableZone = 'graveyard' | 'exile' | 'library';
+export type BrowsableZone = 'graveyard' | 'exile' | 'library' | 'battlefield';
 
 /** A menu for a card or for a player, and where on the screen to open it. */
 export type MenuRequest = { x: number; y: number } & ({ card: number } | { player: number });

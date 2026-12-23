@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { faceOf, isType, nameOf, permanents, statsOf } from '../../engine/state.ts';
 import type { Card, Game } from '../../engine/types.ts';
 import { CardImage } from '../Card.tsx';
+import { Tile } from './Tile.tsx';
 import type { TableTools } from './TableContext.ts';
 import { classes, useCardEvents, useTable } from './TableContext.ts';
 
@@ -10,6 +11,16 @@ const GAP = 8;
 const CARD_SHAPE = 1.395; // height divided by width
 const TAPPED_WIDTH = 1.36; // a sideways card takes up more room
 const SMALLEST_CARD = 26;
+
+/** Phones show tiles, which can be almost square. They stay readable, and the row scrolls if it has to. */
+const TILE_SHAPE = 0.92; // width divided by height
+const TILE_WIDTH = { smallest: 56, largest: 104 };
+const PHONE_GAP = 4;
+function tileWidth(count: number, room: { width: number; height: number }) {
+  const toFit = (room.width - PHONE_GAP * (count - 1)) / Math.max(1, count);
+  const best = Math.min(room.height * TILE_SHAPE, TILE_WIDTH.largest);
+  return Math.floor(Math.max(TILE_WIDTH.smallest, Math.min(best, toFit)));
+}
 
 /** The largest card size that fits every pile in the row. */
 function cardWidth(piles: Card[][], room: { width: number; height: number }) {
@@ -60,9 +71,13 @@ export function CardRow({ cards }: { cards: Card[] }) {
     piles.set(key, [...(piles.get(key) ?? []), card]);
   }
   const allPiles = [...piles.values()];
-  const width = cardWidth(allPiles, room);
+  const width = table.phone ? tileWidth(allPiles.length, room) : cardWidth(allPiles, room);
   return (
-    <div className="row" ref={row} style={{ '--cw': `${width}px` } as React.CSSProperties}>
+    <div
+      className={classes('row', !cards.length && 'empty')}
+      ref={row}
+      style={{ '--cw': `${width}px` } as React.CSSProperties}
+    >
       {allPiles.map((pile) => (
         <Pile key={pile[0].id} cards={pile} attachments={attachments.get(pile[0].id)} />
       ))}
@@ -71,7 +86,7 @@ export function CardRow({ cards }: { cards: Card[] }) {
 }
 
 function Pile({ cards, attachments }: { cards: Card[]; attachments?: Card[] }) {
-  const { game, effects, selection, defender, highlighted, isOption } = useTable();
+  const { game, phone, effects, selection, defender, highlighted, isOption } = useTable();
   const events = useCardEvents();
   const [card] = cards;
   const { id } = card;
@@ -116,7 +131,7 @@ function Pile({ cards, attachments }: { cards: Card[]; attachments?: Card[] }) {
       aria-label={label.filter(Boolean).join(', ')}
     >
       <span className="face">
-        <CardImage def={card.def} face={card.face} />
+        {phone ? <Tile def={card.def} face={card.face} /> : <CardImage def={card.def} face={card.face} />}
       </span>
       {cards.length > 1 && <em className="qty">×{cards.length}</em>}
       {stats && (
@@ -125,6 +140,7 @@ function Pile({ cards, attachments }: { cards: Card[]; attachments?: Card[] }) {
         </em>
       )}
       {face.loyalty !== undefined && !isCreature && <em className="ptb">{card.counters.loyalty ?? 0}</em>}
+      {phone && card.tapped && <em className="turned">Tapped</em>}
       {isNew && <em className="tag">New</em>}
       {card.commander && <em className="tag cmd">Commander</em>}
       {card.chosenType && <em className="ctr">{card.chosenType}</em>}

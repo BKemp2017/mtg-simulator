@@ -69,7 +69,9 @@ function Coach() {
       ) : (
         <>
           <h2>{now.title}</h2>
-          {coaching === 'full' && now.text && <p>{now.text}</p>}
+          {coaching === 'full' && now.text && (
+            <p>{phone ? now.text.replace(/\bClick\b/g, 'Tap') : now.text}</p>
+          )}
         </>
       )}
       {hints.available && <Hints />}

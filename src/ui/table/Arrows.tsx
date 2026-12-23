@@ -62,7 +62,12 @@ export function Arrows({ table, game, tick, attacks, blocks }: ArrowsProps) {
   useEffect(() => {
     const onResize = () => setResizes((count) => count + 1);
     addEventListener('resize', onResize);
-    return () => removeEventListener('resize', onResize);
+    // Rows of cards can scroll on a phone.
+    addEventListener('scroll', onResize, true);
+    return () => {
+      removeEventListener('resize', onResize);
+      removeEventListener('scroll', onResize, true);
+    };
   }, []);
   // Measured after the cards are in place, so the arrows meet them.
   useLayoutEffect(() => {

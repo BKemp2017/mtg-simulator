@@ -42,15 +42,20 @@ function sortIntoRows(cards: Card[]) {
 }
 
 export function Seat({ player }: { player: Player }) {
-  const { game } = useTable();
+  const { game, phone, isOption } = useTable();
   const isMe = player.id === ME;
   const { front, lands, others } = sortIntoRows(player.battlefield.map((id) => game.cards[id]));
   const columns = `${shareOfRow(lands)}fr ${shareOfRow(others)}fr`;
+  // A phone counts opponents' lands to leave room for the rest, unless you have to pick one.
+  const countLands = phone && !isMe && !lands.some(({ id }) => isOption({ kind: 'card', id }));
+  const shownLands = countLands ? [] : lands;
+  const backIsEmpty = !shownLands.length && !others.length;
   return (
     <SeatFrame player={player}>
       <div className="info">
         <LifeTotal player={player} />
         {isMe && <LibraryControls player={player} />}
+        {countLands && lands.length > 0 && <LandCount player={player} lands={lands} />}
         {player.seat !== 'dummy' && <ZoneCounts player={player} />}
         {isMe && <ManaCount player={player} />}
         <PlayerCounters player={player} />
@@ -62,10 +67,13 @@ export function Seat({ player }: { player: Player }) {
           </div>
         )}
       </div>
-      <div className="field2">
+      <div className={classes('field2', !front.length && 'nofront', backIsEmpty && 'noback')}>
         <CardRow cards={front} />
-        <div className="back" style={{ gridTemplateColumns: columns }}>
-          <CardRow cards={lands} />
+        <div
+          className={classes('back', !shownLands.length && 'nolands', !others.length && 'noothers')}
+          style={{ gridTemplateColumns: columns }}
+        >
+          <CardRow cards={shownLands} />
           <CardRow cards={others} />
         </div>
       </div>
@@ -196,6 +204,19 @@ function LibraryControls({ player }: { player: Player }) {
   );
 }
 
+function LandCount({ player, lands }: { player: Player; lands: Card[] }) {
+  const { browse } = useTable();
+  const untapped = lands.filter((card) => !card.tapped).length;
+  return (
+    <button className="chip" onClick={() => browse(player.id, 'battlefield')}>
+      Lands{' '}
+      <b>
+        {untapped}/{lands.length}
+      </b>
+    </button>
+  );
+}
+
 function ZoneCounts({ player }: { player: Player }) {
   const { phone, browse, openMenu } = useTable();
   const { id, name, seat, hand, library, graveyard, exile } = player;
@@ -211,6 +232,11 @@ function ZoneCounts({ player }: { player: Player }) {
         <span>
           Library <b>{library.length}</b>
         </span>
+      )}
+      {phone && id === ME && (
+        <button onClick={() => browse(id, 'library')}>
+          Library <b>{library.length}</b>
+        </button>
       )}
       <button onClick={() => browse(id, 'graveyard')}>
         Graveyard <b>{graveyard.length}</b>

@@ -1,0 +1,837 @@
+/* The game table on a phone. Every rule needs a small touch screen, so computers never see any of this.
+   Upright, everything is stacked. Sideways, the buttons move to a column on the right. */
+@media (pointer: coarse) and (max-height: 600px), (pointer: coarse) and (max-width: 600px) {
+  .table.phone,
+  .table.phone.goldfish {
+    --gap: 4px;
+    min-height: 0;
+    gap: var(--gap);
+    padding: max(4px, env(safe-area-inset-top)) max(4px, env(safe-area-inset-right))
+      max(4px, env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left));
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto auto minmax(0, 1.5fr) auto auto;
+    grid-template-areas: 'foes' 'track' 'todo' 'mine' 'hand' 'acts';
+  }
+  .table.phone.goldfish {
+    grid-template-rows: auto auto auto minmax(0, 1fr) auto auto;
+  }
+  /* With three opponents, each gets one row. */
+  .table.phone:has(.n3),
+  .table.phone:has(.n2) {
+    grid-template-rows: minmax(0, 1.35fr) auto auto minmax(0, 1fr) auto auto;
+  }
+  .phone .foes,
+  .phone .foes.n3 {
+    gap: var(--gap);
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: minmax(0, 1fr);
+  }
+
+  /* ----- a player's mat ----- */
+  .phone .seat,
+  .phone .n3 .seat {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: var(--gap);
+    padding: 4px;
+    border-radius: 8px;
+  }
+  .phone .info,
+  .phone .seat.mine .info {
+    display: flex;
+    flex-flow: row wrap;
+    align-content: start;
+    align-items: center;
+    gap: 5px;
+    font-size: 13px;
+    overflow: visible;
+  }
+  /* Opponents' details stay on one line, and slide. */
+  .phone .foes .info {
+    flex-wrap: nowrap;
+    overflow: auto hidden;
+    scrollbar-width: none;
+  }
+  .phone .info > * {
+    flex: none;
+  }
+  .phone .cz,
+  .phone .lib {
+    display: none;
+  }
+  .phone .life {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 36px;
+    padding: 0 9px;
+  }
+  .phone .life span {
+    max-width: 92px;
+    font-size: 13px;
+  }
+  .phone .life b {
+    font-size: 23px;
+    line-height: 1;
+  }
+  .phone .life small {
+    display: none;
+  }
+  .phone .seat.mine .lifebox {
+    display: flex;
+    gap: 3px;
+  }
+  .phone .lifebtns {
+    position: static;
+    display: flex;
+    gap: 3px;
+  }
+  .phone .lifebtns button {
+    width: 36px;
+    height: 36px;
+  }
+  .phone .float {
+    left: 26px;
+    top: 8px;
+    font-size: 24px;
+  }
+  .phone .zones {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+  .phone .zones > *,
+  .phone .chip,
+  .phone .mana,
+  .phone .cd {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 32px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 7px;
+    background: #0d0f0f80;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .phone .seat.mine .zones > span:first-child {
+    display: none; /* you can see your hand */
+  }
+  .phone .mana {
+    order: 1;
+  }
+  .phone .zones {
+    order: 2;
+  }
+
+  /* Upright with several opponents: details on the left, so their cards get the full height. */
+  .phone .n3 .seat,
+  .phone .n2 .seat {
+    grid-template-columns: 112px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .phone .n3 .info,
+  .phone .n2 .info {
+    flex-wrap: wrap;
+    align-content: start;
+    gap: 3px;
+    overflow: hidden auto;
+  }
+  .phone .n3 .life,
+  .phone .n2 .life {
+    width: 100%;
+    min-height: 30px;
+    justify-content: space-between;
+  }
+  .phone .n3 .life span,
+  .phone .n2 .life span {
+    max-width: 62px;
+  }
+  .phone .n3 .zones,
+  .phone .n2 .zones {
+    flex-wrap: wrap;
+    gap: 3px;
+  }
+  .phone .n3 :is(.zones > *, .chip, .cd),
+  .phone .n2 :is(.zones > *, .chip, .cd) {
+    min-height: 24px;
+    padding: 0 5px;
+    font-size: 12px;
+  }
+
+  /* ----- cards on the table ----- */
+  .phone .field2 {
+    gap: var(--gap);
+    grid-template-rows: minmax(0, 1.15fr) minmax(0, 1fr);
+  }
+  .phone .field2.nofront,
+  .phone .field2.noback {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .phone .n3 .field2,
+  .phone .n2 .field2 {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .phone .n3 .field2:is(.nofront, .noback),
+  .phone .n2 .field2:is(.nofront, .noback) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .phone .nofront > .row,
+  .phone .noback > .back,
+  .phone .back > .row.empty {
+    display: none;
+  }
+  .phone .back {
+    gap: 10px;
+  }
+  .phone .back.nolands,
+  .phone .back.noothers {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  .phone .row,
+  .phone .back .row,
+  .phone .back .row:last-child {
+    gap: 4px;
+    justify-content: safe center;
+    overflow: auto hidden;
+    scrollbar-width: none;
+  }
+  .phone .pc,
+  .phone .pc.tapped {
+    width: var(--cw);
+    height: min(100%, calc(var(--cw) * 1.3));
+    aspect-ratio: auto;
+    padding: 2px;
+  }
+  .phone .face,
+  .phone .tapped .face {
+    position: static;
+    display: block;
+    width: 100%;
+    height: 100%;
+    translate: none;
+    rotate: none;
+    scale: none;
+    border-radius: 6px;
+  }
+  .phone .tapped .tile {
+    opacity: 0.5;
+  }
+  .phone .pc.opt .face,
+  .phone .pc.atk .face,
+  .phone .pc.blk .face,
+  .phone .pc.sel .face,
+  .phone .hc.can > .tile {
+    box-shadow: 0 0 0 2px var(--ring);
+  }
+  .phone .pc.opt,
+  .phone .pc.hint {
+    --ring: var(--gold);
+  }
+  .phone .pc.atk {
+    --ring: var(--red);
+  }
+  .phone .pc.blk {
+    --ring: var(--blue);
+  }
+  .phone .pc.sel,
+  .phone .hc.can {
+    --ring: var(--go);
+  }
+  .phone .pc em {
+    font-size: 11px;
+    padding: 0 4px;
+    border-radius: 4px;
+    left: 4px;
+    right: auto;
+  }
+  .phone .pc .ptb {
+    left: auto;
+    right: 3px;
+    bottom: 3px;
+    top: auto;
+    font-size: 15px;
+    line-height: 1.25;
+  }
+  .phone .pc .qty {
+    left: auto;
+    right: 3px;
+    top: auto;
+    bottom: 3px;
+    font-size: 14px;
+  }
+  .phone .pc:has(.ptb) .qty {
+    top: 3px;
+    bottom: auto;
+  }
+  .phone .pc .turned {
+    top: auto;
+    bottom: 3px;
+    background: #0f1111d9;
+  }
+  .phone .pc:has(.ptb) :is(.turned, .tag),
+  .phone .pc:has(.turned):not(:has(.ptb)) .qty {
+    bottom: 25px;
+  }
+  .phone .pc:has(.turned) .tag {
+    display: none;
+  }
+  .phone .pc .tag {
+    top: auto;
+    bottom: 3px;
+  }
+  .phone .pc .tag.cmd {
+    display: none; /* its gold name says the same */
+  }
+  .phone .pc:has(.cmd) .tname {
+    background: var(--gold);
+    color: #221803;
+  }
+  .phone .pc .ctr {
+    top: 34px;
+    max-width: calc(100% - 8px);
+  }
+  .phone .pc .ctr + .ctr {
+    top: 50px;
+  }
+
+  /* A name you can read, and the art cut out of the card scan. */
+  .tile {
+    --tint: #3a3d3e;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    border-radius: 6px;
+    background: var(--tint);
+    color: var(--ink);
+    text-align: left;
+  }
+  .tile[data-colors='W'] {
+    --tint: #6f6748;
+  }
+  .tile[data-colors='U'] {
+    --tint: #285479;
+  }
+  .tile[data-colors='B'] {
+    --tint: #40364a;
+  }
+  .tile[data-colors='R'] {
+    --tint: #7d3426;
+  }
+  .tile[data-colors='G'] {
+    --tint: #2a5c3e;
+  }
+  .tile[data-colors]:not(
+      [data-colors='C'],
+      [data-colors='W'],
+      [data-colors='U'],
+      [data-colors='B'],
+      [data-colors='R'],
+      [data-colors='G']
+    ) {
+    --tint: #6b5626;
+  }
+  .tname {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 1px 4px;
+    padding: 2px 4px 3px;
+  }
+  .tname b {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    font-size: 11px;
+    font-stretch: 88%;
+    font-weight: 650;
+    line-height: 1.12;
+  }
+  .tname .pips {
+    font-size: 12px;
+    gap: 1px;
+  }
+  /* On a very small tile the name gets one line, so the badges don't cover it. */
+  .phone .face {
+    container: tile / size;
+  }
+  @container tile (max-height: 76px) {
+    .tname b {
+      -webkit-line-clamp: 1;
+    }
+  }
+  .tpic {
+    position: relative;
+    overflow: hidden;
+    container-type: size;
+  }
+  .tpic img {
+    /* The art is the middle 85% of a card's width, and starts about a tenth of the way down. */
+    --scan: max(118cqw, 163cqh);
+    position: absolute;
+    width: var(--scan);
+    max-width: none;
+    left: calc(50cqw - var(--scan) / 2);
+    top: calc(var(--scan) * -0.162);
+  }
+  .tile small {
+    padding: 1px 4px 2px;
+    font-size: 11px;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  /* ----- where you are in the turn, and what to do ----- */
+  .phone .mid {
+    display: contents;
+  }
+  .phone .track {
+    grid-area: track;
+    gap: 3px;
+    font-size: 12px;
+  }
+  .phone .track li {
+    flex: 1;
+    padding: 0 0 2px;
+    text-align: center;
+  }
+  .phone .ticker {
+    grid-area: todo;
+    min-height: 26px;
+    padding: 0 3px;
+    font-size: 14px;
+    line-height: 1.2;
+  }
+  .phone .ticker .tt {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+  .phone .todo {
+    font-weight: 600;
+  }
+  .phone .mini {
+    width: 24px;
+  }
+
+  /* ----- your hand ----- */
+  .phone .hand {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+    grid-auto-rows: 80px;
+    align-items: stretch;
+    gap: 5px;
+    padding: 2px;
+    max-height: 175px;
+    overflow: hidden auto;
+    scrollbar-width: none;
+  }
+  .phone .hand .hc {
+    height: 100%;
+    width: 100%;
+    transition: none;
+  }
+  .phone .hand .hc:hover,
+  .phone .hand .hc:focus-visible {
+    translate: none;
+  }
+  .phone .hc em {
+    top: auto;
+    right: 3px;
+    bottom: 3px;
+    font-size: 11px;
+    padding: 0 5px;
+  }
+  .phone .hc.cmdh .tile {
+    outline: 2px solid var(--gold);
+    outline-offset: -2px;
+  }
+  .phone .hc.cmdh .tname {
+    background: var(--gold);
+    color: #221803;
+  }
+  .phone .hand .hc.hint {
+    border-radius: 6px;
+    box-shadow:
+      0 0 0 3px var(--gold),
+      0 0 16px var(--gold);
+  }
+
+  /* ----- buttons, under your thumb ----- */
+  .phone .acts {
+    grid-area: acts;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .phone .acts > .btn {
+    flex: 1;
+  }
+  .phone .acts > .go {
+    flex: 1.5;
+  }
+  .phone .acts .btn {
+    min-height: 44px;
+    padding: 0 10px;
+    font-size: 15px;
+    white-space: nowrap;
+  }
+  .phone .tools {
+    display: flex;
+    flex: 1 0 100%;
+    gap: 5px;
+  }
+  .phone .tools .btn {
+    flex: 1 0 auto;
+    min-height: 36px;
+    font-size: 14px;
+  }
+  .phone .acts > .dim {
+    flex: 1;
+    min-height: 44px;
+    display: grid;
+    place-items: center;
+  }
+
+  /* ----- the panel that slides in ----- */
+  .phone .side {
+    position: fixed;
+    z-index: 66;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(340px, 86vw);
+    margin: 0;
+    padding-right: env(safe-area-inset-right);
+    translate: 105% 0;
+    transition: translate 0.18s ease-out;
+    visibility: hidden;
+  }
+  .phone .side.open {
+    translate: 0 0;
+    visibility: visible;
+    box-shadow: 0 0 40px #000c;
+  }
+  .phone .side > header {
+    padding: 5px 8px;
+  }
+  .phone .coach {
+    padding: 10px 12px;
+    max-height: 66%;
+  }
+  .phone .coach h2 {
+    font-size: 17px;
+  }
+  .phone .log {
+    padding: 8px 12px;
+  }
+  .phone .side footer {
+    padding: 6px 10px;
+    gap: 4px;
+  }
+
+  /* ----- questions ----- */
+  .pbar {
+    position: fixed;
+    z-index: 30;
+    left: 4px;
+    right: 4px;
+    bottom: calc(max(4px, env(safe-area-inset-bottom)) + 94px);
+    background: var(--panel);
+    border-radius: 11px;
+    box-shadow: 0 6px 30px #000c;
+    max-height: 62dvh;
+    overflow: auto;
+  }
+  .pbar.topbar {
+    bottom: auto;
+    top: max(4px, env(safe-area-inset-top));
+  }
+  .pbar .prompt {
+    padding: 9px 11px;
+    gap: 8px;
+  }
+  .pbar .prompt .mini {
+    width: 44px;
+  }
+  .pbar .prompt p {
+    font-size: 14px;
+    line-height: 1.3;
+  }
+  .pbar .btn {
+    min-height: 44px;
+  }
+
+  /* ----- menus and big cards ----- */
+  .phone .menu {
+    left: 50%;
+    top: 50%;
+    translate: -50% -50%;
+    width: min(420px, 94vw);
+    max-height: 96dvh;
+    padding: 10px;
+  }
+  .phone .menu.withcard {
+    display: grid;
+    gap: 10px;
+    justify-items: center;
+  }
+  .phone .menu.withcard > .ci {
+    width: min(78vw, 37dvh);
+  }
+  .phone .menu .mlist {
+    display: grid;
+    gap: 2px;
+    width: 100%;
+    max-height: 38dvh;
+    overflow: auto;
+  }
+  .phone .menu button {
+    min-height: 44px;
+    border: 1px solid var(--line);
+    margin-bottom: 3px;
+  }
+  .phone .menu .pair {
+    gap: 4px;
+  }
+  .phone .zoom {
+    inset: 0;
+    width: auto;
+    z-index: 80;
+    background: #0b0c0ce6;
+    pointer-events: auto;
+    padding: 12px;
+    grid-template-columns: minmax(0, 420px);
+    align-content: center;
+    justify-content: center;
+    justify-items: center;
+    gap: 12px;
+  }
+  .phone .zoom .ci {
+    width: min(100%, 44dvh);
+  }
+  .phone .sheet .grid.pick {
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    max-height: 62dvh;
+    gap: 8px;
+  }
+  .phone .toast {
+    left: 50%;
+    bottom: 120px;
+    font-size: 14px;
+    z-index: 90;
+    width: max-content;
+    max-width: 90vw;
+  }
+  .phone .ln {
+    stroke-width: 2.5;
+  }
+}
+
+/* ===== sideways ===== */
+@media (pointer: coarse) and (max-height: 600px) and (orientation: landscape) {
+  .table.phone,
+  .table.phone.goldfish,
+  .table.phone:has(.n3),
+  .table.phone:has(.n2) {
+    grid-template-columns: minmax(0, 1fr) 158px;
+    grid-template-rows: 22px 38px minmax(0, 0.45fr) minmax(0, 1fr) auto;
+    grid-template-areas:
+      'foes track'
+      'foes todo'
+      'foes acts'
+      'mine acts'
+      'hand acts';
+  }
+  .table.phone.goldfish {
+    grid-template-rows: 22px 22px 0 minmax(0, 1fr) auto;
+  }
+  .phone .foes,
+  .phone .foes.n3 {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  /* Creatures on the left, lands and the rest on the right: one row of big cards beats two of small ones. */
+  .phone .field2 {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .phone .field2.nofront,
+  .phone .field2.noback {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .phone .n3 .seat,
+  .phone .n2 .seat {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .phone .n3 .info,
+  .phone .n2 .info {
+    flex-wrap: nowrap;
+    overflow: auto hidden;
+  }
+  .phone .n3 .life,
+  .phone .n2 .life {
+    width: auto;
+  }
+  .phone .n3 .zones,
+  .phone .n2 .zones {
+    flex-wrap: nowrap;
+  }
+  .phone .track li:not(.on) {
+    font-size: 0;
+    flex: 0.4;
+  }
+  .phone .track li {
+    display: grid;
+    align-items: end;
+    min-height: 19px;
+  }
+  .phone .ticker {
+    flex-wrap: wrap;
+    align-content: start;
+    gap: 3px 6px;
+    font-size: 13px;
+  }
+  .phone .acts {
+    align-content: end;
+    align-self: end;
+  }
+  .phone .acts > .btn,
+  .phone .acts > .go,
+  .phone .acts > .dim {
+    flex: 1 0 100%;
+  }
+  .phone .tools {
+    flex-wrap: wrap;
+  }
+  .phone .tools .btn {
+    padding: 0 6px;
+  }
+  .phone .hand {
+    display: flex;
+    max-height: none;
+    height: 84px;
+    overflow: auto hidden;
+    justify-content: safe center;
+  }
+  .phone .hand .hc {
+    flex: 0 1 100px;
+    min-width: 74px;
+  }
+  .phone .side {
+    width: min(340px, 60vw);
+  }
+  .pbar {
+    left: 50%;
+    right: auto;
+    bottom: 4px;
+    translate: calc(-50% - 81px) 0;
+    width: min(600px, calc(100vw - 174px));
+    max-height: 80dvh;
+  }
+  .phone .menu.withcard {
+    width: min(720px, 94vw);
+    grid-template-columns: min(38vw, 63dvh) minmax(0, 1fr);
+    justify-items: stretch;
+    align-items: start;
+    gap: 12px;
+  }
+  .phone .menu.withcard > .ci {
+    width: 100%;
+  }
+  .phone .menu .mlist {
+    max-height: calc(96dvh - 24px);
+  }
+  .phone .zoom {
+    grid-template-columns: auto minmax(0, 340px);
+    align-items: center;
+    gap: 16px;
+  }
+  .phone .zoom .ci {
+    width: calc(94dvh * 0.717);
+    max-width: 60vw;
+  }
+  .phone .sheet .grid.pick {
+    max-height: 56dvh;
+  }
+  .phone .grid.pick.mull {
+    grid-template-columns: repeat(7, 1fr);
+  }
+  .phone .toast {
+    bottom: 92px;
+  }
+}
+
+/* Goldfishing in full screen leaves enough height for two rows. */
+@media (pointer: coarse) and (min-height: 341px) and (max-height: 600px) and (orientation: landscape) {
+  .phone.goldfish .mine .field2 {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1.15fr) minmax(0, 1fr);
+  }
+  .phone.goldfish .mine .field2:is(.nofront, .noback) {
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+
+/* Sideways with the browser's bars showing, there's only room for one row of cards each. */
+@media (pointer: coarse) and (max-height: 340px) and (orientation: landscape) {
+  .phone .foes:not(.n3, .n2) .seat,
+  .phone .seat.mine {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .phone .seat.mine .info {
+    width: 178px;
+    overflow: hidden auto;
+    gap: 4px;
+    scrollbar-width: none;
+  }
+  .phone .foes:not(.n3, .n2) .info {
+    max-width: 172px;
+    flex-wrap: wrap;
+    overflow: hidden auto;
+  }
+  .phone .goldfish .foes .info,
+  .phone.goldfish .foes .info {
+    max-width: none;
+  }
+  .phone .foes:not(.n3, .n2) .zones,
+  .phone .mine .zones {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+  }
+  .phone .zones > *,
+  .phone .chip,
+  .phone .mana,
+  .phone .cd {
+    min-height: 24px;
+    padding: 0 6px;
+    font-size: 12px;
+  }
+  .phone .life,
+  .phone .lifebtns button {
+    min-height: 30px;
+    height: 30px;
+  }
+  .table.phone {
+    grid-template-rows: 22px 38px minmax(0, 0.12fr) minmax(0, 1fr) auto;
+  }
+  .phone .hand {
+    height: 72px;
+  }
+  .phone .acts .btn {
+    min-height: 38px;
+  }
+  .phone .tools .btn {
+    min-height: 32px;
+    font-size: 13px;
+  }
+}

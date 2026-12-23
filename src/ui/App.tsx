@@ -1,6 +1,8 @@
 // Switches between the title screen, the setup screen and the game.
 import { useState } from 'react';
+import { goFullscreen } from './fullscreen.ts';
 import { Home } from './home/Home.tsx';
+import { isPhone } from './phone.ts';
 import type { SavedGame } from './resume.ts';
 import { clearGame, savedGame } from './resume.ts';
 import type { Setup } from './start.ts';
@@ -15,8 +17,12 @@ type Screen =
 
 export function App() {
   const [screen, goTo] = useState<Screen>({ at: 'title' });
-  const start = (setup: Setup) => goTo({ at: 'game', key: Date.now(), setup });
+  const start = (setup: Setup) => {
+    if (isPhone()) goFullscreen();
+    goTo({ at: 'game', key: Date.now(), setup });
+  };
   const resume = () => {
+    if (isPhone()) goFullscreen();
     const saved = savedGame();
     if (saved) goTo({ at: 'game', key: Date.now(), setup: saved.setup, saved });
   };

@@ -48,6 +48,8 @@ Only devices on your Tailscale network can open it. Anyone on that network can a
 
 On the phone: tap a card to see it large with everything you can do. Hold a card to look closer when choosing. **Hint** and **Log** slide in from the side.
 
+It works upright and sideways. Cards show their name, art, cost and size in letters you can read, and one line always says what the game is waiting for. Opponents' lands are shown as a count, such as `Lands 2/5` for 2 untapped of 5; tap it to see them. Starting a game hides the browser's bars. If they come back, tap **Full screen**.
+
 ## Main menu
 
 - **Continue** picks up your unfinished game.

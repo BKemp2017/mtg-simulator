@@ -45,6 +45,13 @@ function TextCard({ face }: { face: Face }) {
   );
 }
 
+/** Where to find a picture of this side of the card. It changes once a token's picture turns up. */
+export function usePictureOf(card: CardDef, face: number, size?: 'normal' | 'large') {
+  useSyncExternalStore(onTokenImages, tokenImageCount);
+  useEffect(() => void wantTokenImage(card.id), [card.id]);
+  return imageUrl(card, face, size);
+}
+
 interface CardImageProps {
   def: string | CardDef;
   face?: number;
@@ -55,9 +62,7 @@ interface CardImageProps {
 export function CardImage({ def, face: faceIndex = 0, size = 'normal' }: CardImageProps) {
   const card = typeof def === 'string' ? getDef(def) : def;
   const face = card.faces[faceIndex] ?? card.faces[0];
-  useSyncExternalStore(onTokenImages, tokenImageCount);
-  useEffect(() => void wantTokenImage(card.id), [card.id]);
-  const url = imageUrl(card, faceIndex, size);
+  const url = usePictureOf(card, faceIndex, size);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const isLoaded = url !== null && loadedUrl === url;
