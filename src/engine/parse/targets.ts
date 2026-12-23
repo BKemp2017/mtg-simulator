@@ -40,6 +40,8 @@ export function parseTarget(source: string): TargetSpec | null {
 
 export function parseSelector(source: string, context: Context): Selector | null {
   const text = source.trim();
+  if (context.group && /^(?:each of )?(?:them|they|those creatures|those permanents)$/i.test(text))
+    return context.group;
   if (/^(~|itself)$/i.test(text)) return { sel: 'ref', ref: 'self' };
   if (
     /^(it|that creature|that permanent|that artifact|that token|them|they|those creatures|that land|this token)$/i.test(

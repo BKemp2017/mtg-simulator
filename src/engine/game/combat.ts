@@ -21,14 +21,31 @@ export interface Attack {
   def: Target;
 }
 
+/** Anyone will do, but a goaded creature goes for somebody who didn't goad it, if there is one. */
+function whoToAttack(game: Game, card: Card): Player | undefined {
+  const rivals = opponents(game, card.controller);
+  return rivals.find((rival) => !card.goadedBy?.includes(rival.id)) ?? rivals[0];
+}
+
+/** 701.15b: a goaded creature can't pick the player who goaded it while there's somebody else. */
+function turnGoadedAway(game: Game, attacks: Attack[]) {
+  for (const attack of attacks) {
+    const card = game.cards[attack.id];
+    if (!card.goadedBy?.includes(defenderPlayer(game, attack.def))) continue;
+    const other = whoToAttack(game, card);
+    if (!other || card.goadedBy.includes(other.id)) continue;
+    attack.def = { kind: 'player', id: other.id };
+    say(game, game.active, `${nameOf(game, card.id)} is goaded, so it attacks ${other.name}.`, card.id);
+  }
+}
+
 /** 508.1d: creatures that attack "if able" join in, whether you picked them or not. */
 function addForcedAttackers(game: Game, attacks: Attack[]) {
-  const rival = opponents(game, game.active)[0];
-  if (!rival) return;
   for (const id of game.players[game.active].battlefield) {
     const card = game.cards[id];
-    const forced = hasKeyword(game, card, 'mustattack') && canAttack(game, card);
-    if (!forced || attacks.some((attack) => attack.id === id)) continue;
+    const forced = (hasKeyword(game, card, 'mustattack') || !!card.goadedBy?.length) && canAttack(game, card);
+    const rival = whoToAttack(game, card);
+    if (!forced || !rival || attacks.some((attack) => attack.id === id)) continue;
     attacks.push({ id, def: { kind: 'player', id: rival.id } });
     say(game, game.active, `has to attack with ${nameOf(game, id)}.`, id);
   }
@@ -37,9 +54,10 @@ function addForcedAttackers(game: Game, attacks: Attack[]) {
 export function declareAttack(game: Game, chosen: Attack[]) {
   if (game.phase !== 'attackers' || game.stage) return;
   game.stage = 1;
-  const attacks = chosen.filter(
-    ({ id }) => canAttack(game, game.cards[id]) && game.cards[id].controller === game.active,
-  );
+  const attacks = chosen
+    .filter(({ id }) => canAttack(game, game.cards[id]) && game.cards[id].controller === game.active)
+    .map((attack) => ({ ...attack }));
+  turnGoadedAway(game, attacks);
   addForcedAttackers(game, attacks);
   for (const { id, def } of attacks) {
     const card = game.cards[id];

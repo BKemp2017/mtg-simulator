@@ -92,6 +92,7 @@ const HARM = new Set([
   'exileGraveyard',
   'fight',
   'counter',
+  'goad',
 ]);
 
 export const isHarmful = (effect: Effect): boolean =>
@@ -220,6 +221,8 @@ export function refTargets(game: Game, item: StackItem, selector: Selector, inde
       return item.lastTargets.filter(stillHere);
     case 'first':
       return item.firstTargets.filter(stillHere);
+    case 'everyTarget':
+      return item.targets.flatMap((targets) => targets ?? []).filter(stillHere);
     default: {
       const id = ids[selector.ref];
       return id != null ? asTargets([id]).filter(stillHere) : [];

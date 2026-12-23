@@ -51,6 +51,9 @@ const freshState = () => ({
   playable: undefined,
   faceDown: undefined,
   handAtEnd: undefined,
+  chosenType: undefined,
+  askType: undefined,
+  goadedBy: undefined,
   crewed: false,
   askCommandZone: false,
   shockLife: 0,
@@ -139,7 +142,8 @@ function enterBattlefield(game: Game, card: Card, options: MoveOptions, from: Zo
   game.players[card.controller].battlefield.push(card.id);
   game.version++;
   const { loyalty, script } = faceOf(card);
-  const { shock, counters } = script.enters;
+  const { shock, counters, chooseType } = script.enters;
+  if (chooseType) card.askType = true; // the state checks ask
   card.tapped = !!options.tapped || entersTapped(game, card);
   if (shock && !card.tapped) {
     // Tapped for now. The state checks ask whether to pay life for it.
@@ -152,6 +156,15 @@ function enterBattlefield(game: Game, card: Card, options: MoveOptions, from: Zo
       (card.counters[counters.kind] ?? 0) + amountOf(game, counters.amount, card.controller, card);
   game.version++;
   fireTriggers(game, 'enters', { card, from });
+  if (script.lastChapter) addLore(game, card);
+}
+
+/** 715.3: a Saga gets a lore counter as it enters and in each of your first main phases. Each one starts a chapter. */
+export function addLore(game: Game, card: Card) {
+  const before = card.counters.lore ?? 0;
+  card.counters.lore = before + 1;
+  game.version++;
+  fireTriggers(game, 'counterReached', { card, counters: { kind: 'lore', before, after: before + 1 } });
 }
 
 /** Showing a card costs nothing, so the game does it whenever you hold one. */

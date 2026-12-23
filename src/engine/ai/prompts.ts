@@ -138,6 +138,7 @@ function isGoodHand(game: Game, playerId: number): boolean {
 }
 
 function bestMode(game: Game, prompt: Prompt): number {
+  if (prompt.op === 'creatureType') return 0; // the list starts with the best one
   const item = game.stack.at(-1);
   const modal = item?.effects.find((effect) => effect.op === 'modal');
   if (!item || !modal) return 0;

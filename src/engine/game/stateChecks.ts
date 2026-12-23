@@ -1,9 +1,11 @@
 // State-based actions (rule 704): what the game tidies up before anyone gets to act.
 import { defenderPlayer, faceOf, isType, livingPlayers, nameOf, permanents, statsOf } from '../state.ts';
-import type { Card, Game, Player } from '../types.ts';
+import type { Card, Game, Player, StackItem } from '../types.ts';
 import { payShock } from './damage.ts';
 import { say } from './log.ts';
-import { ask } from './prompts.ts';
+import { typesToOffer } from './creatureTypes.ts';
+import { ask, askForType } from './prompts.ts';
+import { fireTriggers } from './triggers.ts';
 import { asTargets } from './targets.ts';
 import { leaveZone, move, putInGraveyard } from './zones.ts';
 
@@ -52,6 +54,7 @@ export function loseGame(game: Game, player: Player, why: string) {
 export function checkStateBasedActions(game: Game): boolean {
   let changed = checkPlayers(game);
   if (checkPermanents(game)) changed = true;
+  if (checkSagas(game)) changed = true;
   const legends = checkLegends(game);
   if (legends === 'asked') return true;
   const choices = checkOwnersChoices(game);
@@ -165,6 +168,10 @@ function checkOwnersChoices(game: Game): CheckResult {
     if (player.lost) continue;
     for (const id of player.battlefield) {
       const card = game.cards[id];
+      if (card.askType) {
+        if (offerTypes(game, player, card)) return 'asked';
+        result = 'changed';
+      }
       if (!card.shockLife) continue;
       if (offerShockPayment(game, player, card)) return 'asked';
       result = 'changed';
@@ -179,6 +186,36 @@ function checkOwnersChoices(game: Game): CheckResult {
     }
   }
   return result;
+}
+
+/** Returns true if the player has to answer first. */
+function offerTypes(game: Game, player: Player, card: Card): boolean {
+  const types = typesToOffer(game, player.id, card);
+  if (player.seat === 'human') {
+    askForType(game, player.id, card.id, nameOf(game, card.id), types);
+    return true;
+  }
+  card.askType = undefined;
+  [card.chosenType] = types;
+  game.version++;
+  say(game, player.id, `chooses ${card.chosenType} for ${nameOf(game, card.id)}.`, card.id);
+  return false;
+}
+
+/** 715.4: a Saga is sacrificed once its last chapter has happened. */
+function checkSagas(game: Game): boolean {
+  const isDone = (card: Card) => {
+    const { lastChapter } = faceOf(card).script;
+    if (!lastChapter || (card.counters.lore ?? 0) < lastChapter) return false;
+    const ownAbility = (item: StackItem) => item.kind === 'ability' && item.card === card.id;
+    return !game.stack.some(ownAbility) && !game.triggers.some(ownAbility);
+  };
+  const done = permanents(game).filter(isDone);
+  for (const card of done) {
+    fireTriggers(game, 'sacrificed', { card, player: card.controller });
+    putInGraveyard(game, [card.id], 'is sacrificed');
+  }
+  return done.length > 0;
 }
 
 /** Returns true if the player has to answer first. */

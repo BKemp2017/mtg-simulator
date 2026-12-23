@@ -1,5 +1,6 @@
 // Working out and paying costs: mana, tapping, sacrificing, discarding, life.
 import { getDef } from '../cards.ts';
+import type { ManaUse } from '../mana.ts';
 import { abilityColors, planMana } from '../mana.ts';
 import {
   amountOf,
@@ -18,12 +19,19 @@ import type { Card, Cost, Effect, Game, StackItem } from '../types.ts';
 import { wayToPlay } from './playFrom.ts';
 import { ask } from './prompts.ts';
 import { asTargets } from './targets.ts';
-import { fireOwnTriggers, fireTriggers } from './triggers.ts';
+import { fireOwnTriggers, fireTriggers, stackItem } from './triggers.ts';
 import { countDiscard, discard, move, putInGraveyard } from './zones.ts';
 
 /** Taps lands and spends mana. Returns false, and changes nothing, if the cost can't be paid. */
-export function payMana(game: Game, playerId: number, cost: string[], x = 0, skip?: number): boolean {
-  const plan = planMana(game, playerId, cost, x, skip);
+export function payMana(
+  game: Game,
+  playerId: number,
+  cost: string[],
+  x = 0,
+  skip?: number,
+  use?: ManaUse,
+): boolean {
+  const plan = planMana(game, playerId, cost, x, skip, use);
   if (!plan) return false;
   const player = game.players[playerId];
   game.version++;
@@ -33,11 +41,19 @@ export function payMana(game: Game, playerId: number, cost: string[], x = 0, ski
   for (const { source, ability, pain } of plan.units) {
     if (tapped.has(source)) continue;
     tapped.add(source);
+    if (use && use !== 'any' && 'cast' in use) noticeSpending(game, game.cards[source], ability, use.cast);
     tapForMana(game, source, ability);
     if (pain) player.life -= pain;
   }
   for (const { color } of plan.spare) player.manaPool[color as 'C']++;
   return true;
+}
+
+/** "When that mana is spent to cast a creature spell…" */
+function noticeSpending(game: Game, source: Card, abilityIndex: number, spell: Card) {
+  const { whenSpent } = faceOf(source).script.mana[abilityIndex] ?? {};
+  if (!whenSpent || !matches(game, spell, whenSpent.cast, source.controller, source.id)) return;
+  game.triggers.push(stackItem(game, 'ability', source, whenSpent.effects, whenSpent.text));
 }
 
 function tapForMana(game: Game, id: number, abilityIndex: number) {

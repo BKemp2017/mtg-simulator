@@ -92,12 +92,19 @@ export const permanentRules: ClauseRule[] = [
     const to = keywords && readSubject(what, clause);
     return to && giveKeywords(to, keywords);
   }),
+  action(/^goad (.+)$/i, ([, what], { asChoice, context }) => {
+    const to = remember(parseSelector(what, context), context);
+    return to && asChoice({ op: 'goad', to });
+  }),
   whole(/^(.+?) can't be blocked this turn$/i, ([, what], { context }) => {
     const to = remember(parseSelector(what, context), context);
     return to && giveKeywords(to, ['unblockable']);
   }),
-  whole(/^(target .+?|up to one target .+?) can't block this turn$/i, ([, what], { context }) => {
-    const to = remember(parseSelector(what, context), context);
-    return to && giveKeywords(to, ['cantblock']);
-  }),
+  whole(
+    /^(target .+?|up to one target .+?|it|that creature|~) can't block this turn$/i,
+    ([, what], { context }) => {
+      const to = remember(parseSelector(what, context), context);
+      return to && giveKeywords(to, ['cantblock']);
+    },
+  ),
 ];

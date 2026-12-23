@@ -28,7 +28,7 @@ export function PromptBox({ prompt }: { prompt: Prompt }) {
         </div>
       )}
       {kind === 'mode' && (
-        <div className="modes">
+        <div className={prompt.op === 'creatureType' ? 'modes short' : 'modes'}>
           {modes!.map((mode, i) => (
             <button key={i} className="btn" onClick={() => act((game) => answer(game, { mode: i }))}>
               {mode}

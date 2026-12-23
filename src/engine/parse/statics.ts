@@ -69,7 +69,8 @@ const RULES: StaticRule[] = [
       let amount: Amount | null = readNumber(number);
       if (forEach) {
         const filter = parseFilter(forEach);
-        amount = filter && { kind: 'count', filter };
+        // The type is only chosen once it has entered, which is too late to count.
+        amount = filter && !filter.chosenType ? { kind: 'count', filter } : null;
       }
       if (!amount) return false;
       enters.counters = { amount, kind: kind.toLowerCase() };
@@ -115,6 +116,22 @@ const RULES: StaticRule[] = [
   [
     /^You may play (an|two) additional lands? on each of your turns$/i,
     ([, count], { statics }) => void statics.push({ kind: 'extraLand', amount: toCount(count) }),
+  ],
+  [/^As ~ enters, choose a creature type$/i, (_, { enters }) => void (enters.chooseType = true)],
+  [
+    /^~ is the chosen type in addition to its other types$/i,
+    (_, script) => {
+      if (!script.enters.chooseType) return false;
+      script.isChosenType = true;
+    },
+  ],
+  [
+    /^(?:(.+?) )?spells you cast (of the chosen creature type) cost \{(\d+)\} less to cast$/i,
+    ([, what = '', chosen, less], { statics }) => {
+      const filter = parseFilter(`${what} ${chosen}`);
+      if (!filter) return false;
+      statics.push({ kind: 'reduce', filter, amount: +less });
+    },
   ],
   [/^Skip your draw step$/i, (_, { statics }) => void statics.push({ kind: 'skipDraw' })],
   [

@@ -1,11 +1,20 @@
 // Reads a whole card, line by line. This is the way in.
-import type { Script } from '../types.ts';
+import type { ManaAbility, Script } from '../types.ts';
 import { manaUnits, parseCost, symbols } from './costs.ts';
 import { parseEffects } from './effects.ts';
 import { parseFilter } from './filters.ts';
 import { parseStatic } from './statics.ts';
 import { parseTriggers } from './triggers.ts';
-import { COLORS_BY_NAME, KEYWORDS, NUMBER, escapeRegExp, fixed, pattern, toCount } from './words.ts';
+import {
+  COLORS_BY_NAME,
+  KEYWORDS,
+  NUMBER,
+  capitalize,
+  escapeRegExp,
+  fixed,
+  pattern,
+  toCount,
+} from './words.ts';
 
 export function parseScript(name: string, typeLine: string, text: string): Script {
   const script: Script = {
@@ -53,6 +62,12 @@ function useTilde(name: string, typeLine: string, text: string): string {
   const shortName = name.split(/,| of the /)[0];
   if (/Legendary/.test(typeLine) && shortName.length > 2)
     result = result.replace(new RegExp(`\\b${escapeRegExp(shortName)}\\b`, 'g'), '~');
+  // "It" is only sure to be this card when the sentence is about nothing else.
+  result = result.replace(/^(When(?:ever)? ~ .*\bshares? a creature type with) it\b/gm, '$1 ~');
+  const choosesType = /\bchoose a creature type\.?(?=\s|$)/im.test(result);
+  if (choosesType && !/additional cost[^.]*choose a creature type/i.test(result))
+    // Other cards choose a card type or a color, so it helps to say which kind this is.
+    result = result.replace(/\bof (?:the chosen|that) type\b/gi, 'of the chosen creature type');
   return result.replace(
     /\bthis (creature|artifact|land|enchantment|equipment|aura|vehicle|token|permanent|planeswalker|class|saga)\b/gi,
     '~',
@@ -96,6 +111,31 @@ interface Line {
 }
 /** Returns true once the line is dealt with, even if that means adding it to `unread`. */
 type LineReader = (line: Line) => boolean;
+
+const CHAPTERS: Record<string, number> = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6 };
+
+/** "I, II — Create a token": a trigger for each lore counter that starts this chapter. */
+const readChapter: LineReader = ({ raw, typeLine, script }) => {
+  const match = typeLine.includes('Saga') && raw.match(/^([IV]+(?:, [IV]+)*) — (.+)$/s);
+  if (!match) return false;
+  const [, numerals, body] = match;
+  const { effects, ready } = parseEffects(body.replace(ABILITY_WORD, ''), true);
+  for (const numeral of numerals.split(', ')) {
+    const nth = CHAPTERS[numeral];
+    script.lastChapter = Math.max(script.lastChapter ?? 0, nth);
+    const text = `Chapter ${numeral} — ${body}`;
+    script.triggers.push({
+      on: 'counterReached',
+      counter: 'lore',
+      nth,
+      subject: 'self',
+      text,
+      effects,
+      ready,
+    });
+  }
+  return true;
+};
 
 /** "Flying, first strike, ward {2}" */
 const readKeywordLine: LineReader = ({ line, script }) => {
@@ -236,6 +276,36 @@ const readLoyalty: LineReader = ({ raw, line, typeLine, script }) => {
   return true;
 };
 
+const SPEND_ONLY =
+  /^Spend this mana only to (?:cast (.+?)(?: or (?:to )?activate (?:an ability|abilities) of (.+?))?|activate (?:an ability|abilities)(?: of (.+?))?)\.?$/i;
+const WHEN_SPENT = /^When that mana is spent to cast an? (.*?)spell( .+?)?, (.+)$/i;
+
+/** What the mana may be spent on, or what happens when it is. Returns false if it isn't understood. */
+function readSpending(text: string, ability: ManaAbility): boolean {
+  const spent = text.match(WHEN_SPENT);
+  if (spent) {
+    const cast = parseFilter(`${spent[1]} ${spent[2] ?? ''}`);
+    const { effects, ready } = parseEffects(capitalize(spent[3]));
+    if (!cast || !ready) return false;
+    ability.whenSpent = { cast, effects, text };
+    return true;
+  }
+  const only = text.match(SPEND_ONLY);
+  if (!only) return false;
+  const [, spells, sources, onlySources] = only;
+  const words = spells?.match(/^(?:an? )?(.*?)\bspells?( of the chosen creature type)?$/i);
+  const cast = words && parseFilter(`${words[1]} ${words[2] ?? ''}`);
+  // "a creature or creature card of the chosen type" only repeats itself.
+  const users = (sources ?? onlySources ?? '')
+    .replace(/^a creature or creature card/i, 'creature')
+    .replace(/\bsources?\b/gi, '');
+  const use = parseFilter(users);
+  if ((spells && !cast) || !use) return false;
+  const usesAbilities = !spells || !!sources;
+  ability.onlyFor = { ...(cast && { cast }), ...(usesAbilities && { use }) };
+  return true;
+}
+
 const ONLY_IF_YOU_CONTROL = pattern`^Activate only if you control (?:(${NUMBER}) or more|an?) (.+?)\.?$`;
 
 /** "{T}: Add {G}." and whatever follows it. Returns false if it isn't a mana ability. */
@@ -262,8 +332,9 @@ const readManaAbility: LineReader = ({ raw, line, script }) => {
     script.unread.push(raw);
     return true;
   }
-  script.mana.push({ units, cost, pain: pain ? +pain : fixedLife });
-  if (rest) script.unread.push(rest);
+  const made: ManaAbility = { units, cost, pain: pain ? +pain : fixedLife };
+  script.mana.push(made);
+  if (rest && !readSpending(rest, made)) script.unread.push(rest);
   return true;
 };
 
@@ -303,6 +374,7 @@ const notOnSpells =
 
 /** Tried in order until one of them recognizes the line. */
 const LINE_READERS: LineReader[] = [
+  readChapter,
   readKeywordLine,
   readEnchant,
   readEquip,

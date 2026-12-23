@@ -14,12 +14,30 @@ export function ask(game: Game, question: Omit<Prompt, 'id'>) {
   game.pending = { ...question, id: ++game.promptCount };
 }
 
+export function askForType(game: Game, player: number, source: number, name: string, modes: string[]) {
+  ask(game, {
+    player,
+    kind: 'mode',
+    title: `${name}: choose a creature type`,
+    text: 'The best choice for this card is probably the first one.',
+    source,
+    modes,
+    min: 1,
+    max: 1,
+    op: 'creatureType',
+  });
+}
+
 /** Gives the player's answer to the current question, then lets the game carry on. */
 export function answer(game: Game, reply: Answer) {
   const prompt = game.pending;
   if (!prompt) return;
   game.pending = null;
-  const handler = BY_REASON[prompt.op ?? ''] ?? BY_KIND[prompt.kind] ?? answerTopOfStack;
+  // The same question, asked while a spell resolves, belongs to that spell.
+  const isForSpell = prompt.op === 'creatureType' && !game.cards[prompt.source!].askType;
+  const handler = isForSpell
+    ? answerTopOfStack
+    : (BY_REASON[prompt.op ?? ''] ?? BY_KIND[prompt.kind] ?? answerTopOfStack);
   handler(game, prompt, reply);
   pump(game);
 }
@@ -30,6 +48,7 @@ type AnswerHandler = (game: Game, prompt: Prompt, reply: Answer) => void;
 const BY_REASON: Record<string, AnswerHandler> = {
   commandZone: returnToCommandZone,
   shock: payForShockLand,
+  creatureType: rememberType,
   manaCost: payForMana,
   legend: keepOneLegend,
   cleanup: discardExtraCards,
@@ -62,6 +81,15 @@ function returnToCommandZone(game: Game, prompt: Prompt, reply: Answer) {
 
 function payForShockLand(game: Game, prompt: Prompt, reply: Answer) {
   if (reply.yes) payShock(game, game.cards[prompt.source!], prompt.amount ?? 2);
+}
+
+/** "As this enters, choose a creature type." */
+function rememberType(game: Game, prompt: Prompt, reply: Answer) {
+  const card = game.cards[prompt.source!];
+  card.askType = undefined;
+  card.chosenType = prompt.modes![reply.mode ?? 0];
+  game.version++;
+  say(game, card.controller, `chooses ${card.chosenType} for ${nameOf(game, card.id)}.`, card.id);
 }
 
 /** The card given up for mana has been chosen, so finish making the mana. */

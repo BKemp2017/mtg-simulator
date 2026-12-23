@@ -156,6 +156,7 @@ export function matches(
   return (
     matchesWords(card, filter) &&
     matchesPlace(game, card, filter, you, sourceId) &&
+    matchesType(game, card, filter, you, sourceId) &&
     matchesNumbers(game, card, filter, printed)
   );
 }
@@ -169,21 +170,47 @@ const NOT_CREATURE_TYPES = new Set(
     'Adventure Arcane Lesson Trap Omen'
   ).split(' '),
 );
+// 702.73a: a changeling is every creature type.
+const isEveryType = (card: Card) => faceOf(card).script.keywords.includes('changeling');
+const hasSubtype = (card: Card, type: string) =>
+  faceOf(card).subtypes.includes(type) ||
+  (card.chosenType === type && !!faceOf(card).script.isChosenType) ||
+  (isEveryType(card) && !NOT_CREATURE_TYPES.has(type));
+
+export function creatureTypesOf(card: Card): string[] {
+  const { subtypes, types, script } = faceOf(card);
+  if (!types.includes('Creature') && !types.includes('Kindred')) return [];
+  const printed = subtypes.filter((type) => !NOT_CREATURE_TYPES.has(type));
+  return script.isChosenType && card.chosenType ? [...printed, card.chosenType] : printed;
+}
+const shareType = (a: Card, b: Card) =>
+  creatureTypesOf(a).some((type) => hasSubtype(b, type)) ||
+  creatureTypesOf(b).some((type) => hasSubtype(a, type));
+
+/** Filters about a chosen creature type, or about sharing one. */
+function matchesType(game: Game, card: Card, filter: Filter, you: number, sourceId = -1): boolean {
+  const source = game.cards[sourceId];
+  if (filter.chosenType) {
+    if (!source?.chosenType) return false;
+    if (hasSubtype(card, source.chosenType) !== (filter.chosenType === 'is')) return false;
+  }
+  if (filter.sharesTypeWith === 'source') return !!source && shareType(source, card);
+  if (filter.sharesTypeWith === 'commander')
+    return Object.keys(game.players[you].timesCast).some((id) => shareType(game.cards[+id], card));
+  return true;
+}
+
 /** What's printed on it: types, subtypes and colors. */
 function matchesWords(card: Card, filter: Filter): boolean {
   const face = faceOf(card);
   const hasType = (type: string) => isType(card, type);
-  // 702.73a: a changeling is every creature type.
-  const isEveryType = face.script.keywords.includes('changeling');
-  const hasSubtype = (type: string) =>
-    face.subtypes.includes(type) || (isEveryType && !NOT_CREATURE_TYPES.has(type));
   const hasSupertype = (type: string) => face.supertypes.includes(type);
   const hasColor = (color: string) => face.colors.includes(color);
   if (filter.types && !(filter.allTypes ? filter.types.every(hasType) : filter.types.some(hasType)))
     return false;
   if (filter.notTypes?.some(hasType)) return false;
-  if (filter.subtypes && !filter.subtypes.some(hasSubtype)) return false;
-  if (filter.notSubtypes?.some(hasSubtype)) return false;
+  if (filter.subtypes && !filter.subtypes.some((type) => hasSubtype(card, type))) return false;
+  if (filter.notSubtypes?.some((type) => hasSubtype(card, type))) return false;
   if (filter.supertypes && !filter.supertypes.every(hasSupertype)) return false;
   if (filter.notSupertypes?.some(hasSupertype)) return false;
   if (filter.colors && !filter.colors.some(hasColor)) return false;
@@ -279,6 +306,7 @@ function lastKnownFor(
     cause: item?.cause?.card,
     first: item?.firstTargets?.[0]?.id,
     target: item?.lastTargets?.[0]?.id,
+    everyTarget: undefined,
   };
   const id = ids[reference];
   const card = id != null ? game.cards[id] : undefined;

@@ -15,6 +15,13 @@ const PHRASES: [RegExp, (filter: Filter, match: RegExpMatchArray) => void][] = [
   [/\b(?:that )?you control\b/i, (filter) => (filter.controller = 'you')],
   // triggers.ts writes this in place of "defending player" when it's clear who that is.
   [/\bthe attacked player controls\b/i, (filter) => (filter.controller = 'defender')],
+  // script.ts writes "creature type" when the card really has you choose one.
+  [/\bthat aren't of the chosen creature type\b/i, (filter) => (filter.chosenType = 'not')],
+  [/\bof the chosen creature type\b/i, (filter) => (filter.chosenType = 'is')],
+  [
+    /\bthat shares? a creature type with (~|your commander)(?!\w)/i,
+    (filter, [, what]) => (filter.sharesTypeWith = /commander/i.test(what) ? 'commander' : 'source'),
+  ],
   [/\bon the battlefield\b/i, () => {}],
   [
     /\bwith (?:mana value|converted mana cost) (\d+) or less\b/i,

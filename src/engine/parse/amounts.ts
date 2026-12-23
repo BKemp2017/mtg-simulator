@@ -1,5 +1,5 @@
 // Reads amounts, such as "the number of Elves you control".
-import type { Amount, Reference, Who } from '../types.ts';
+import type { Amount, Reference, Selector, Who } from '../types.ts';
 import { parseFilter } from './filters.ts';
 import { NUMBER, pattern, readNumber } from './words.ts';
 
@@ -13,6 +13,8 @@ export interface Context {
   lost?: boolean;
   /** The clause before was about the card itself, so "it gains flying" is too. */
   aboutSelf?: boolean;
+  /** The clause before was about a group, or about several targets, so "those creatures" are too. */
+  group?: Selector;
 }
 
 const A_NUMBER = pattern`^${NUMBER}$`;
@@ -61,6 +63,8 @@ export function readEach(things: string, times = 1): Amount | null {
   if (/^card you've discarded this turn$/i.test(things)) return { kind: 'discarded', ...more };
   if (/^(?:card discarded|(?:creature|permanent|artifact) destroyed) this way$/i.test(things))
     return { kind: 'previous', ...more };
+  const zone = things.match(/^card in your (hand|graveyard)$/i)?.[1].toLowerCase();
+  if (zone) return { kind: 'count', filter: {}, zone: zone as 'hand', ...more };
   const filter = parseFilter(things);
   return filter && { kind: 'count', filter, ...more };
 }

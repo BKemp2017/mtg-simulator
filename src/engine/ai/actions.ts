@@ -13,6 +13,7 @@ import {
   endMainPhase,
   manaCostOf,
   playLand,
+  typesToOffer,
   usableElsewhere,
 } from '../game.ts';
 import type { Verdict } from '../game.ts';
@@ -133,7 +134,7 @@ const colorName = (color: string) => COLOR_NAMES[color] ?? color;
 function rateLand({ game, playerId, mana }: Situation, id: number, faceIndex: number): Ranked {
   const player = game.players[playerId];
   const { script, supertypes } = getDef(game.cards[id].def).faces[faceIndex];
-  const have = new Set(manaSources(game, playerId).flatMap((source) => source.colors));
+  const have = new Set(manaSources(game, playerId, undefined, 'any').flatMap((source) => source.colors));
   const makes = new Set(
     script.mana
       .flatMap((ability) => ability.units.flat())
@@ -190,7 +191,7 @@ function rateCast(situation: Situation, id: number, faceIndex: number): Ranked |
   const cost = manaCostOf(game, playerId, card, faceIndex);
   let x = 0;
   if (cost.includes('X')) {
-    while (x < 20 && planMana(game, playerId, cost, x + 1)) x++;
+    while (x < 20 && planMana(game, playerId, cost, x + 1, undefined, { cast: card })) x++;
     if (!x) return null;
   } else if (face.script.additionalCost?.life === 'X') x = bestLifeToPay(situation, card, face);
   if (!canCast(game, playerId, id, faceIndex, x).ok) return null;
@@ -290,7 +291,11 @@ function rateInstantOrSorcery({ game, playerId, card, face, x }: SpellOption): R
   const isRemoval = effects.some((effect) => REMOVAL.includes(effect.op));
   const worthSpending = face.types.includes('Instant') ? 6 : 4.5;
 
-  let score = totalWorth(game, effects, playerId, card.id, x) - (face.script.additionalCost ? 2 : 0);
+  // To weigh up "choose a creature type", pretend the best one is already chosen.
+  if (effects[0]?.op === 'chooseType') card.chosenType = typesToOffer(game, playerId, card)[0];
+  const worth = totalWorth(game, effects, playerId, card.id, x);
+  if (card.zone !== 'battlefield') card.chosenType = undefined;
+  let score = worth - (face.script.additionalCost ? 2 : 0);
   if (isRemoval && score < worthSpending) score = -1; // save it for a better target
   if (every('counter')) score = -1; // there's nothing to counter in your own main phase
   if (every('pump')) score -= 1.5;

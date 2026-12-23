@@ -1,7 +1,7 @@
 // Works out which permanents to tap for a cost, the way a careful player would:
 // colorless and single-color sources first, painful or one-shot sources last.
 import type { Card, Game, ManaAbility } from './types.ts';
-import { faceOf, hasKeyword, isType, manaAbilityUsable, opponents, sum } from './state.ts';
+import { faceOf, hasKeyword, isType, manaAbilityUsable, matches, opponents, sum } from './state.ts';
 
 /** One mana that could be made right now. A Sol Ring counts as two of these. */
 interface Unit {
@@ -55,19 +55,30 @@ export function abilityColors(game: Game, playerId: number, unit: string[]): str
 const netMana = (ability: ManaAbility) =>
   ability.units.length - sum(ability.cost.mana, (symbol) => (/^\d+$/.test(symbol) ? +symbol : 1));
 
+/** What the mana is for. Some mana can only be spent on certain things. 'any' ignores that. */
+export type ManaUse = { cast: Card } | { use: Card } | 'any';
+
+function mayBeSpentOn(game: Game, card: Card, { onlyFor }: ManaAbility, use?: ManaUse): boolean {
+  if (!onlyFor || use === 'any') return true;
+  if (!use) return false;
+  const [what, filter] = 'cast' in use ? [use.cast, onlyFor.cast] : [use.use, onlyFor.use];
+  return !!filter && matches(game, what, filter, card.controller, card.id);
+}
+
 /** Can it make mana right now, without giving up another card? */
-function isAvailable(game: Game, card: Card, ability: ManaAbility): boolean {
+function isAvailable(game: Game, card: Card, ability: ManaAbility, use?: ManaUse): boolean {
   const { cost } = ability;
+  if (!mayBeSpentOn(game, card, ability, use)) return false;
   const tooNew = isType(card, 'Creature') && card.summoningSick && !hasKeyword(game, card, 'haste');
   if (cost.tap && (card.tapped || tooNew)) return false;
   return !cost.sacrifice && !cost.discard && manaAbilityUsable(game, card, ability);
 }
 
 /** Everything a player could tap for mana, best to use first. */
-export function manaSources(game: Game, playerId: number, skip?: number): Unit[] {
+export function manaSources(game: Game, playerId: number, skip?: number, use?: ManaUse): Unit[] {
   return game.players[playerId].battlefield
     .filter((id) => id !== skip)
-    .flatMap((id) => unitsFrom(game, playerId, game.cards[id]))
+    .flatMap((id) => unitsFrom(game, playerId, game.cards[id], use))
     .sort((a, b) => a.rank - b.rank);
 }
 
@@ -76,10 +87,10 @@ interface IndexedAbility {
   index: number;
 }
 
-function unitsFrom(game: Game, playerId: number, card: Card): Unit[] {
+function unitsFrom(game: Game, playerId: number, card: Card, use?: ManaUse): Unit[] {
   const available: IndexedAbility[] = faceOf(card)
     .script.mana.map((ability, index) => ({ ability, index }))
-    .filter(({ ability }) => isAvailable(game, card, ability));
+    .filter(({ ability }) => isAvailable(game, card, ability, use));
   if (!available.length) return [];
   // Creatures might be needed for combat, so lands and rocks go first.
   const baseRank = (isType(card, 'Land') ? 1 : 2) + (isType(card, 'Creature') ? 4 : 0);
@@ -233,11 +244,18 @@ function pickColor(unit: Unit, wanted?: string[]): string {
 }
 
 /** How to pay a cost, or null if it can't be paid. Changes nothing. */
-export function planMana(game: Game, playerId: number, cost: string[], x = 0, skip?: number): Plan | null {
+export function planMana(
+  game: Game,
+  playerId: number,
+  cost: string[],
+  x = 0,
+  skip?: number,
+  use?: ManaUse,
+): Plan | null {
   const { generic, pips } = readCost(cost, x);
   const plan: Plan = { units: [], spare: [], fromPool: [], life: 0 };
   if (!pips.length && !generic) return plan;
-  const units = [...floatingMana(game, playerId), ...manaSources(game, playerId, skip)];
+  const units = [...floatingMana(game, playerId), ...manaSources(game, playerId, skip, use)];
   const paid = payPips(pips, units, game.players[playerId].life);
   if (!paid) return null;
   const { paysFor } = paid;
@@ -287,14 +305,18 @@ export function planMana(game: Game, playerId: number, cost: string[], x = 0, sk
     const otherColor = signet.colors.find((color) => color !== spentColor) ?? signet.colors[0];
     plan.spare.push({ source: signet.source, ability: signet.ability, color: otherColor });
   }
-  // Tapping a Sol Ring for one mana leaves the other one floating.
+  // Tapping a Sol Ring for one mana leaves the other one floating. Restricted mana isn't kept: the pool
+  // doesn't remember what it was for.
   units.forEach((unit, i) => {
-    if (unit.source !== FROM_POOL && tapped.has(unit.source) && !isUsed(i))
+    if (unit.source !== FROM_POOL && tapped.has(unit.source) && !isUsed(i) && !isRestricted(game, unit))
       plan.spare.push({ source: unit.source, ability: unit.ability, color: unit.colors[0] });
   });
   return plan;
 }
 
+const isRestricted = (game: Game, { source, ability }: Unit) =>
+  !!faceOf(game.cards[source]).script.mana[ability]?.onlyFor;
+
 export const manaAvailable = (game: Game, playerId: number) =>
-  manaSources(game, playerId).length +
+  manaSources(game, playerId, undefined, 'any').length +
   sum(Object.values(game.players[playerId].manaPool), (amount) => amount);

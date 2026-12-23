@@ -19,7 +19,7 @@ import { ask } from './prompts.ts';
 import { emptyPool, freeMulligans } from './setup.ts';
 import { asTargets } from './targets.ts';
 import { fireTriggers, stackItem } from './triggers.ts';
-import { drawCards, move } from './zones.ts';
+import { addLore, drawCards, move } from './zones.ts';
 
 export function enterPhase(game: Game, phase: Phase) {
   game.phase = phase;
@@ -76,8 +76,13 @@ export function beginTurn(game: Game) {
   for (const each of game.players) {
     each.discarded = each.drawn = 0;
     each.castThisTurn = [];
+    each.flashFor = undefined;
   }
   enterPhase(game, 'untap');
+  // "Until your next turn" ends now.
+  game.watching = game.watching?.filter((watch) => watch.player !== player.id);
+  for (const card of permanents(game))
+    if (card.goadedBy?.includes(player.id)) card.goadedBy = card.goadedBy.filter((id) => id !== player.id);
   player.landsPlayed = 0;
   player.extraLands = 0;
   game.attacked = false;
@@ -157,6 +162,10 @@ const PHASES: Record<Phase, (game: Game, player: Player) => boolean> = {
   },
   draw(game, player) {
     enterPhase(game, 'main1');
+    for (const id of player.battlefield) {
+      const card = game.cards[id];
+      if (faceOf(card).script.lastChapter) addLore(game, card); // 505.4
+    }
     fireTriggers(game, 'main', { player: game.active });
     if (player.seat === 'horde') {
       game.stage = 1;

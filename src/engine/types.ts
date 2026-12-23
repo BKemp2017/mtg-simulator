@@ -38,6 +38,10 @@ export interface Filter {
   commander?: boolean;
   colorless?: boolean;
   allTypes?: boolean;
+  /** Of the creature type chosen for the card this is written on, or not of it. */
+  chosenType?: 'is' | 'not';
+  /** "That shares a creature type with it", or with your commander. */
+  sharesTypeWith?: 'source' | 'commander';
 }
 
 export type Amount =
@@ -52,7 +56,7 @@ export type Amount =
   | { kind: 'opponentCount' };
 
 /** Who or what a later clause points back at. */
-export type Reference = 'self' | 'target' | 'cause' | 'first' | 'attached';
+export type Reference = 'self' | 'target' | 'cause' | 'first' | 'attached' | 'everyTarget';
 
 export type Who =
   'you' | 'target' | 'targetOpponent' | 'eachOpponent' | 'each' | 'that' | 'controller' | { player: number };
@@ -171,6 +175,11 @@ export type Effect =
       unearth?: boolean;
     }
   | { op: 'transform'; to: Selector }
+  /** "Exile this Saga, then return it to the battlefield transformed" */
+  | { op: 'returnTransformed' | 'chooseType' | 'flashForType' }
+  | { op: 'goad'; to: Selector }
+  /** "Until your next turn, whenever any of those creatures deals combat damage to a player, …" */
+  | { op: 'watch'; to: Selector; effects: Effect[]; text: string }
   | { op: 'attach'; to: Selector }
   | { op: 'crew'; amount: number }
   | { op: 'extraLand' | 'extraCombat' | 'extraTurn' | 'win' | 'noop' | 'proliferate' }
@@ -217,6 +226,10 @@ export interface ManaAbility {
   cost: Cost;
   pain?: number;
   /** "Activate only if you control…" */ requires?: { filter: Filter; min: number };
+  /** "Spend this mana only to cast a creature spell": what it may cast, and whose abilities it may pay for. */
+  onlyFor?: { cast?: Filter; use?: Filter };
+  /** "When that mana is spent to cast a creature spell, scry 1." */
+  whenSpent?: { cast: Filter; effects: Effect[]; text: string };
 }
 
 export type TriggerOn =
@@ -300,7 +313,12 @@ export interface Script {
     unless?: { count: Filter; min?: number; max?: number } | 'twoOpponents' | { reveal: Filter };
     shock?: number;
     counters?: { amount: Amount; kind: string };
+    chooseType?: boolean;
   };
+  /** It has the chosen creature type itself. */
+  isChosenType?: boolean;
+  /** Sagas: the number of the last chapter. */
+  lastChapter?: number;
   /** Text the reader did not understand. Shown to the player as "handle by hand". */
   unread: string[];
 }
@@ -380,6 +398,11 @@ export interface Card {
     anyMana?: boolean;
   };
   faceDown?: boolean;
+  /** The creature type chosen for it, and whether that still has to be asked. */
+  chosenType?: string;
+  askType?: boolean;
+  /** Players who goaded it. It has to attack, and not them if it can help it. */
+  goadedBy?: number[];
   /** In exile: it goes to this player's hand at their next end step. */
   handAtEnd?: number;
   crewed: boolean;
@@ -418,6 +441,8 @@ export interface Player {
   /** Cards drawn this turn, and spells cast this turn. */
   drawn?: number;
   castThisTurn?: number[];
+  /** The next spell of this creature type can be cast at instant speed. */
+  flashFor?: string;
   /** Counts shuffles, so the table knows when to animate one. */
   shuffles: number;
   /** Poison, energy, experience and anything else a player collects. */
@@ -536,4 +561,6 @@ export interface Game {
   version: number;
   quiet: boolean;
   asked: number[];
+  /** Things to notice about certain creatures until their controller's next turn. */
+  watching?: { cards: number[]; player: number; source: number; effects: Effect[]; text: string }[];
 }

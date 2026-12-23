@@ -94,6 +94,8 @@ function ManaButtons({ card, ability, index }: { card: Card; ability: ManaAbilit
   const { game, act } = useTable();
   const { cost, units } = ability;
   if ((cost.tap && card.tapped) || !manaAbilityUsable(game, card, ability)) return null;
+  if (ability.onlyFor)
+    return <p className="dim">Its other mana has limits, so the game taps it for you when it fits.</p>;
   const colors = new Set(units.flatMap((unit) => abilityColors(game, ME, unit)));
   let verb = 'Tap for';
   if (cost.sacrifice) verb = 'Sacrifice for';

@@ -98,7 +98,7 @@ export function restToHand({ game, item }: EffectRun) {
 function castable({ game, item }: EffectRun, card: Card, cost: string[]): boolean {
   const { script, types } = getDef(card.def).faces[0];
   const me = item.controller;
-  if (types.includes('Land') || !planMana(game, me, cost)) return false;
+  if (types.includes('Land') || !planMana(game, me, cost, 0, undefined, { cast: card })) return false;
   if (script.additionalCost && !canPayExtras(game, me, script.additionalCost, card)) return false;
   const effects = script.enchant
     ? [{ op: 'attach' as const, to: { sel: 'target' as const, spec: script.enchant } }]
@@ -158,6 +158,15 @@ export function returnSelf({ game, item, source }: EffectRun, effect: EffectOf<'
     source.atEnd = 'exile';
     source.tempKeywords.push('haste');
   }
+}
+
+/** Sagas that turn into a creature: it leaves, and comes back as its other side. */
+export function returnTransformed({ game, item, source }: EffectRun) {
+  if (source.zone !== 'battlefield' || source.token) return;
+  const before = nameOf(game, source.id);
+  move(game, source.id, 'exile');
+  move(game, source.id, 'battlefield', { controller: item.controller, face: 1 });
+  say(game, item.controller, `${before} returns as ${nameOf(game, source.id)}.`, source.id);
 }
 
 export function transform(run: EffectRun, effect: EffectOf<'transform'>) {

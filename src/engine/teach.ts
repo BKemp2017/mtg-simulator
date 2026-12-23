@@ -33,6 +33,7 @@ export const KEYWORD_HELP: Record<string, string> = {
   toxic: 'Its combat damage to a player also gives them poison counters. Ten knocks a player out.',
   dethrone: 'Attack the player with the most life to add a +1/+1 counter.',
   unblockable: "It can't be blocked.",
+  goad: 'Until your next turn it has to attack, and it has to attack somebody other than you if it can.',
   mayhem: 'If you discarded it this turn, you can cast it from your graveyard for its mayhem cost.',
   flashback: 'You can cast it once more from your graveyard for its flashback cost. Then it is exiled.',
   unearth:

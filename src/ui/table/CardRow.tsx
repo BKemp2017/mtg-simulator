@@ -32,7 +32,7 @@ function attachmentsByHost(game: Game) {
 function pileKey(card: Card, { selection, defender, highlighted }: TableTools, hasAttachments: boolean) {
   const { picked, attacks, blocks, holding } = selection;
   return JSON.stringify([
-    [card.def, card.face, card.tapped, card.commander, card.attached, card.counters],
+    [card.def, card.face, card.tapped, card.commander, card.attached, card.counters, card.chosenType],
     isType(card, 'Creature') && card.summoningSick,
     [card.damage, card.tempPower, card.tempToughness, card.tempKeywords],
     [card.attacking, card.blocking, attacks[card.id], blocks[card.id]],
@@ -127,6 +127,7 @@ function Pile({ cards, attachments }: { cards: Card[]; attachments?: Card[] }) {
       {face.loyalty !== undefined && !isCreature && <em className="ptb">{card.counters.loyalty ?? 0}</em>}
       {isNew && <em className="tag">New</em>}
       {card.commander && <em className="tag cmd">Commander</em>}
+      {card.chosenType && <em className="ctr">{card.chosenType}</em>}
       {counters.map(([kind, count]) => (
         <em key={kind} className="ctr">
           {count} {kind}

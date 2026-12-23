@@ -38,7 +38,8 @@ function readForEachOpponent(text: string, context: Context): Effect[] | null {
   const effects = clauseOf(text.replace(theirs, 'an opponent controls'), context);
   if (!effects) return null;
   if (theirs.test(text)) {
-    context.lost = true; // "those creatures" would be several targets
+    context.lost = true; // "it" could be any of them
+    context.group = { sel: 'ref', ref: 'everyTarget' };
     return [{ op: 'forEachOpponent', effects }];
   }
   const [effect] = effects;
@@ -61,6 +62,14 @@ export function clauseOf(source: string, context: Context): Effect[] | null {
 
   const forEach = text.match(/^for each opponent, (.+)$/is)?.[1];
   if (forEach) return readForEachOpponent(forEach, context);
+
+  const watching = text.match(
+    /^until your next turn, whenever (?:any|one) of those creatures deals combat damage to a player, (.+)$/i,
+  )?.[1];
+  if (watching && context.group) {
+    const effects = clauseOf(watching, context);
+    return effects && [{ op: 'watch', to: context.group, effects, text }];
+  }
 
   const subject = text.match(SUBJECT);
   if (subject) context.who = whoOf(subject[1]);

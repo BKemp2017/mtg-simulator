@@ -25,6 +25,15 @@ export const otherRules: ClauseRule[] = [
   whole(/^transform (~|it)$/i, ([, what], { context }) =>
     what === '~' || context.it === 'self' ? [{ op: 'transform', to: { sel: 'ref', ref: 'self' } }] : null,
   ),
+  whole(/^choose a creature type$/i, () => [{ op: 'chooseType' }]),
+  whole(
+    /^the next spell of the chosen creature type you cast this turn can be cast as though it had flash$/i,
+    () => [{ op: 'flashForType' }],
+  ),
+  whole(
+    /^exile ~, then return it to the battlefield transformed under (?:your|its owner's) control$/i,
+    () => [{ op: 'returnTransformed' }],
+  ),
   action(/^proliferate$/i, () => [{ op: 'proliferate' }]),
   whole(/^you win the game$/i, () => [{ op: 'win' }]),
   whole(/^(?:you )?take an extra turn after this one$/i, () => [{ op: 'extraTurn' }]),

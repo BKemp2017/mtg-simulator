@@ -14,6 +14,8 @@ const EXPLAINS_ITSELF =
 
 /** Is there an "it" or "that creature" here that could mean the wrong card? */
 function isUnclear(text: string, context: Context): boolean {
+  if (context.group && /\b(?:them|those creatures)\b/i.test(text) && !/\b(?:it|its|that)\b/i.test(text))
+    return false;
   if (EXPLAINS_ITSELF.test(text.trim())) return false;
   return context.lost ? PRONOUN.test(text) : context.it === 'self' && THAT_CARD.test(text);
 }
@@ -41,6 +43,11 @@ export function clause(source: string, context: Context): Effect[] | null {
   context.aboutSelf =
     !!last && 'to' in last && last.to.sel === 'ref' && last.to.ref === 'self' && context.it === 'cause';
   for (const effect of effects ?? []) {
+    if ('to' in effect && effect.to.sel === 'all') {
+      // Tapping "all untapped creatures" would leave none to look back at.
+      const { tapped, untapped } = effect.to.filter;
+      context.group = tapped || untapped ? undefined : effect.to;
+    } else if ('to' in effect && effect.to.sel === 'target') context.group = undefined;
     if (
       effect.op === 'token' ||
       effect.op === 'copyToken' ||
@@ -55,7 +62,7 @@ export function clause(source: string, context: Context): Effect[] | null {
 
 /** Reads a sentence, splitting it at "then", "and" or a comma if it holds more than one clause. */
 function readSentence(text: string, context: Context): Effect[] | null {
-  const before = { lost: false, aboutSelf: false, ...context };
+  const before = { lost: false, aboutSelf: false, group: undefined, ...context };
   const single = clause(text, context);
   if (single) return single;
   Object.assign(context, before);
@@ -65,7 +72,12 @@ function readSentence(text: string, context: Context): Effect[] | null {
       const after = text.slice(match.index + match[0].length);
       // "Put a +1/+1 counter on it and a plan counter on ~"
       const morePutting = /^put\b/i.test(text) && /^an? \S+ counter on\b/i.test(after);
-      const rest = first && readSentence(morePutting ? `put ${after}` : after, context);
+      // "~ gets +2/+0 until end of turn and can't be blocked this turn": still about the same creature.
+      const sameSubject =
+        /^(?:can't|gains|gets) /i.test(after) && text.match(/^(~|target creature)(?= )/i)?.[1];
+      const subject = sameSubject === '~' ? '~ ' : 'it ';
+      const more = morePutting ? `put ${after}` : sameSubject ? subject + after : after;
+      const rest = first && readSentence(more, context);
       if (rest) return [...first, ...rest];
       Object.assign(context, before);
     }

@@ -133,7 +133,8 @@ export function planAttack(game: Game, playerId: number): AttackPlan[] {
     const hasTrigger = attackTriggers(card).length > 0;
     if (powerOf(game, card) <= 0 && !hasTrigger) continue;
     let best: AttackOption | null = null;
-    for (const rival of rivals) {
+    const free = rivals.filter((rival) => !card.goadedBy?.includes(rival.player.id));
+    for (const rival of free.length ? free : rivals) {
       const option = rateAttack(game, card, rival);
       if (hasTrigger) option.value += 2.5;
       option.value += rival.appeal * 0.02;

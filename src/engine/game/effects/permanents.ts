@@ -168,6 +168,7 @@ function cardsToCopy({ game, item, targets, source }: EffectRun, of: Selector): 
     cause: item.cause?.card,
     first: item.firstTargets[0]?.id,
     target: item.lastTargets[0]?.id,
+    everyTarget: undefined,
   };
   const card = game.cards[ids[of.ref] ?? -1];
   return card ? [card] : [];
@@ -199,6 +200,29 @@ export function copyToken(run: EffectRun, effect: EffectOf<'copyToken'>) {
     const what = `${count === 1 ? 'a token copy' : `${count} token copies`} of ${name}`;
     say(game, player.id, `creates ${what}${attacking ? ', tapped and attacking' : ''}.`, original.id);
   }
+}
+
+/** 701.15: until your next turn it has to attack, and somebody else if it can. */
+export function goad(run: EffectRun, effect: EffectOf<'goad'>) {
+  const { game, item } = run;
+  for (const card of affectedCards(run, effect.to)) {
+    card.goadedBy = [...new Set([...(card.goadedBy ?? []), item.controller])];
+    say(
+      game,
+      item.controller,
+      `goads ${nameOf(game, card.id)}.`,
+      card.id,
+      'A goaded creature has to attack each turn, and it has to attack somebody other than you if it can.',
+    );
+  }
+}
+
+export function watch(run: EffectRun, effect: EffectOf<'watch'>) {
+  const { game, item } = run;
+  const cards = affectedCards(run, effect.to).map((card) => card.id);
+  const { effects, text } = effect;
+  const watching = { cards, player: item.controller, source: item.card, effects, text };
+  if (cards.length) game.watching = [...(game.watching ?? []), watching];
 }
 
 function fighterOf(item: StackItem, run: EffectRun, fighter: EffectOf<'fight'>['fighter']) {
@@ -239,7 +263,9 @@ export function proliferate(run: EffectRun) {
     const mine = card.controller === item.controller;
     for (const kind in card.counters) {
       const bad = kind.startsWith('-') || kind === 'stun';
-      if (card.counters[kind] > 0 && mine !== bad) card.counters[kind]++;
+      if (!(card.counters[kind] > 0) || mine === bad) continue;
+      const before = card.counters[kind]++;
+      fireTriggers(game, 'counterReached', { card, counters: { kind, before, after: before + 1 } });
     }
   }
   for (const player of livingPlayers(game)) {

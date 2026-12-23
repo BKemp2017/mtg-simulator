@@ -1,7 +1,7 @@
 // What a player is allowed to do right now, and the reason when they are not.
 import { getDef } from '../cards.ts';
 import { planMana } from '../mana.ts';
-import { faceOf, isType, statics } from '../state.ts';
+import { creatureTypesOf, faceOf, isType, statics } from '../state.ts';
 import type { Activated, Card, Game } from '../types.ts';
 import { canPayExtras, crewFor, manaCostOf } from './costs.ts';
 import { usableElsewhere, wayToPlay } from './playFrom.ts';
@@ -21,7 +21,9 @@ export const hasTiming = (game: Game, playerId: number) =>
 
 export const isInstant = (game: Game, card: Card, face = 0) => {
   const cardFace = getDef(card.def).faces[face];
-  return cardFace.types.includes('Instant') || cardFace.script.keywords.includes('flash');
+  const { flashFor } = game.players[card.owner];
+  const isNextWithFlash = !!flashFor && creatureTypesOf(card).includes(flashFor);
+  return cardFace.types.includes('Instant') || cardFace.script.keywords.includes('flash') || isNextWithFlash;
 };
 
 export function landsLeft(game: Game, playerId: number) {
@@ -67,7 +69,7 @@ export function canCast(game: Game, playerId: number, id: number, face = 0, x = 
     return refuse(
       `${cardFace.types.at(-1)}s can only be cast in your main phase with nothing else happening.`,
     );
-  if (!planMana(game, playerId, manaCostOf(game, playerId, card, face), x))
+  if (!planMana(game, playerId, manaCostOf(game, playerId, card, face), x, undefined, { cast: card }))
     return refuse(
       `Not enough mana, or not the right colors. It costs ${
         manaCostOf(game, playerId, card, face)
@@ -128,6 +130,7 @@ export function canActivate(game: Game, playerId: number, id: number, i: number,
       ability.cost.mana,
       x,
       ability.cost.tap || ability.cost.sacrificeSelf ? id : undefined,
+      { use: card },
     )
   )
     return refuse('Not enough mana.');
@@ -137,15 +140,33 @@ export function canActivate(game: Game, playerId: number, id: number, i: number,
   return { ok: true };
 }
 
+/** Could you give a creature in your hand flash, and still pay for it? */
+function canGiveFlash(game: Game, playerId: number): boolean {
+  const { battlefield, hand } = game.players[playerId];
+  return battlefield.some((id) => {
+    const source = game.cards[id];
+    const gives = faceOf(source).script.activated.some(({ effects }) => effects[0]?.op === 'flashForType');
+    if (!gives || source.tapped || !source.chosenType) return false;
+    return hand.some((other) => {
+      const card = game.cards[other];
+      if (!creatureTypesOf(card).includes(source.chosenType!)) return false;
+      const cost = manaCostOf(game, playerId, card);
+      return !!planMana(game, playerId, cost, 0, id, { cast: card });
+    });
+  });
+}
+
 export function instantsReady(game: Game, playerId: number): boolean {
   const ids = [...game.players[playerId].hand, ...usableElsewhere(game, playerId)];
+  // As a turn ends is the time to use something like Progenitor's Icon. Asking any more often is a nuisance.
+  if (game.phase === 'end' && !game.stack.length && canGiveFlash(game, playerId)) return true;
   return ids.some((id) => {
     const card = game.cards[id];
     const face = faceOf(card);
     if (
       !isInstant(game, card) ||
       !wayToPlay(game, playerId, card) ||
-      !planMana(game, playerId, manaCostOf(game, playerId, card), 0)
+      !planMana(game, playerId, manaCostOf(game, playerId, card), 0, undefined, { cast: card })
     )
       return false;
     return !(face.types.includes('Instant') && !hasTargets(game, face.script.spell, playerId, id));

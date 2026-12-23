@@ -942,6 +942,13 @@ textarea {
   display: grid;
   gap: 6px;
 }
+.modes.short {
+  grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+}
+.modes.short .btn {
+  padding-inline: 8px;
+  text-align: center;
+}
 .modes .btn {
   white-space: normal;
   text-align: left;

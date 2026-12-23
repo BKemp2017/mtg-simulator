@@ -26,6 +26,14 @@ export function fireTriggers(game: Game, on: TriggerOn, event: GameEvent) {
     for (const id of player.battlefield) notice(id);
     for (const id of player.graveyard) notice(id, 'graveyard');
   }
+  if (on === 'damagesPlayer' && event.combat)
+    for (const { cards, player, source, effects, text } of game.watching ?? []) {
+      if (!cards.includes(event.card!.id)) continue;
+      const cause = { card: event.card!.id, player: event.player };
+      const item = stackItem(game, 'ability', game.cards[source], effects, text, cause);
+      item.controller = player;
+      game.triggers.push(item);
+    }
 }
 
 function triggerApplies(game: Game, card: Card, trigger: Trigger, event: GameEvent): boolean {

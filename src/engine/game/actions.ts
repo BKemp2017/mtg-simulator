@@ -59,6 +59,7 @@ export function activate(game: Game, playerId: number, id: number, i: number, x 
     ability.cost.mana,
     x,
     ability.cost.tap || ability.cost.sacrificeSelf ? id : undefined,
+    { use: card },
   );
   card.usedAbilities.push(i);
   if (ability.onceEver) (card.spentAbilities ??= []).push(i);

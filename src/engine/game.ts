@@ -7,6 +7,7 @@ export { cardToReveal, createCard, move, createToken, drawCards, mill, discard }
 export { targetSpecOf, legalTargets, isHarmful, hasTargets } from './game/targets.ts';
 export { answer } from './game/prompts.ts';
 export { payMana, tapMana, manaCostOf } from './game/costs.ts';
+export { typesToOffer } from './game/creatureTypes.ts';
 export { usableElsewhere, wayToPlay } from './game/playFrom.ts';
 export type { Verdict } from './game/legality.ts';
 export {

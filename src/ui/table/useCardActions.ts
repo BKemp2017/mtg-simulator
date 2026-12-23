@@ -3,6 +3,7 @@ import type { MouseEvent } from 'react';
 import { getDef } from '../../engine/cards.ts';
 import type { Waiting } from '../../engine/game.ts';
 import { abilitiesOf, activate, canCast, cast, manaCostOf, playLand } from '../../engine/game.ts';
+import type { ManaUse } from '../../engine/mana.ts';
 import { planMana } from '../../engine/mana.ts';
 import { canAttack, canBlock, faceOf, isType, nameOf } from '../../engine/state.ts';
 import type { Card, Game, Target } from '../../engine/types.ts';
@@ -37,9 +38,9 @@ export function useCardActions(options: Options) {
   const name = (id: number) => nameOf(game, id);
 
   /** The largest X you have the mana for. */
-  const largestX = (cost: string[]) => {
+  const largestX = (cost: string[], use: ManaUse) => {
     let x = 0;
-    while (x < 50 && planMana(game, ME, cost, x + 1)) x++;
+    while (x < 50 && planMana(game, ME, cost, x + 1, undefined, use)) x++;
     return x;
   };
 
@@ -60,7 +61,7 @@ export function useCardActions(options: Options) {
     if (!cost.includes('X')) return act((game) => cast(game, ME, id, { face }));
     chooseX({
       card: id,
-      most: largestX(cost),
+      most: largestX(cost, { cast: card }),
       finish: (x) => (game) => cast(game, ME, id, { face, x }),
     });
   };
@@ -70,7 +71,7 @@ export function useCardActions(options: Options) {
     if (!mana.includes('X')) return act((game) => activate(game, ME, id, index));
     chooseX({
       card: id,
-      most: largestX(mana),
+      most: largestX(mana, { use: game.cards[id] }),
       finish: (x) => (game) => activate(game, ME, id, index, x),
     });
   };

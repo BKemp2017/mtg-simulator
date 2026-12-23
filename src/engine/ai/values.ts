@@ -169,6 +169,12 @@ export function effectWorth(game: Game, effect: Effect, me: number, sourceId: nu
       return 3.5;
     case 'restToHand':
       return 4;
+    case 'goad':
+      return 1.5 * rivals.length;
+    case 'watch':
+      return 1.5;
+    case 'returnTransformed':
+      return 5;
     case 'transform':
       return 2;
     case 'returnSelf': {

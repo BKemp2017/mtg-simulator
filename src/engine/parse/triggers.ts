@@ -136,7 +136,7 @@ const EVENTS: [RegExp, (match: RegExpMatchArray) => Event | null][] = [
   [/^(an? [^,]+?) connives(?=,)/i, ([, who]) => eventFor('connives', who)],
   [/^you attack(?: with one or more creatures)?(?=,)/i, () => ({ on: 'youAttack' })],
   [
-    /^(you|an opponent|a player) casts? (an?|another) (.*?)spell( with mana value \d+(?: or (?:greater|less))?)?(?=,(?! \d))/i,
+    /^(you|an opponent|a player) casts? (an?|another) (.*?)spell( with mana value \d+(?: or (?:greater|less))?| of the chosen creature type)?(?=,(?! \d))/i,
     ([, who, , what, size = '']) => {
       const description = (what + size).trim();
       const subject = description ? subjectFilter(description) : {};

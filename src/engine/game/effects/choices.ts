@@ -4,7 +4,8 @@ import { matches, opponents } from '../../state.ts';
 import type { Effect } from '../../types.ts';
 import { payMana } from '../costs.ts';
 import { say } from '../log.ts';
-import { ask } from '../prompts.ts';
+import { typesToOffer } from '../creatureTypes.ts';
+import { ask, askForType } from '../prompts.ts';
 import { hasTargets, isHarmful } from '../targets.ts';
 import type { EffectOf, EffectRun, Outcome } from './run.ts';
 import { insertEffects, oncePerOpponent } from './insert.ts';
@@ -59,6 +60,25 @@ export function youMay(run: EffectRun, effect: EffectOf<'may'>): Outcome {
   }
   if (reply.yes && effect.oncePerTurn) source.triggered = [...(source.triggered ?? []), effect.text];
   if (reply.yes) insertEffects(item, run.index, [{ op: 'noop' }, ...effect.effects]);
+}
+
+export function chooseType(run: EffectRun): Outcome {
+  const { game, item, name, reply, source } = run;
+  const types = typesToOffer(game, item.controller, source);
+  if (!reply) {
+    askForType(game, item.controller, source.id, name, types);
+    return 'waiting';
+  }
+  source.chosenType = types[reply.mode ?? 0];
+  say(game, item.controller, `chooses ${source.chosenType}.`, source.id);
+}
+
+/** Progenitor's Icon: your next spell of the chosen type can be cast at any time. */
+export function flashForType({ game, item, source }: EffectRun) {
+  const { chosenType } = source;
+  if (!chosenType) return;
+  game.players[item.controller].flashFor = chosenType;
+  say(game, item.controller, `can cast their next ${chosenType} this turn at any time.`, source.id);
 }
 
 /** Inside a "you may", the targets are only chosen once you've said yes. */

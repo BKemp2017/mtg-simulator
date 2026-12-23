@@ -291,3 +291,39 @@ describe('cards you can play from exile', () => {
         expect(name).toBeGreaterThan(0);
       }));
 });
+
+describe('choosing a creature type', () => {
+  for (const [device, options] of [
+    ['computer', DESKTOP],
+    ['phone', PHONE],
+  ] as const)
+    it(`offers the types as buttons on a ${device}, and shows the choice on the card`, () =>
+      withPage(options, async (page) => {
+        await startGame(page);
+        await page.evaluate(() => {
+          const key = Object.keys(localStorage).find((each) => each.includes('game.v3'))!;
+          const saved = JSON.parse(localStorage.getItem(key)!);
+          const me = saved.game.players[0];
+          const id = me.hand.pop();
+          me.battlefield.push(id);
+          const types = ['Villain', 'Human', 'Robot', 'Scientist', 'Warrior', 'Rogue', 'Goblin', 'Demon'];
+          const more = ['Sorcerer', 'God', 'Berserker', 'Shapeshifter', 'Artificer', 'Elemental', 'Noble'];
+          Object.assign(saved.game.cards[id], { zone: 'battlefield', askType: true });
+          saved.game.pending = {
+            id: 999,
+            player: 0,
+            kind: 'mode',
+            op: 'creatureType',
+            title: 'Patchwork Banner: choose a creature type',
+            text: 'The best choice for this card is probably the first one.',
+            source: id,
+            modes: [...types, ...more],
+            min: 1,
+            max: 1,
+          };
+          addEventListener('pagehide', () => localStorage.setItem(key, JSON.stringify(saved)));
+        });
+        await page.reload();
+        await button(page, /^Continue/).click();
+        await page.locator('.seat.mine .pc', { hasText: 'Robot' }).waitFor();
+});
