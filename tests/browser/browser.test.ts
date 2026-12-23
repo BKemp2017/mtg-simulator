@@ -325,5 +325,7 @@ describe('choosing a creature type', () => {
         });
         await page.reload();
         await button(page, /^Continue/).click();
+        await button(page, 'Robot').click();
         await page.locator('.seat.mine .pc', { hasText: 'Robot' }).waitFor();
+      }));
 });
