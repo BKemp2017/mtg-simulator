@@ -13,6 +13,8 @@ const PHRASES: [RegExp, (filter: Filter, match: RegExpMatchArray) => void][] = [
     (filter) => (filter.controller = 'opponent'),
   ],
   [/\b(?:that )?you control\b/i, (filter) => (filter.controller = 'you')],
+  // triggers.ts writes this in place of "defending player" when it's clear who that is.
+  [/\bthe attacked player controls\b/i, (filter) => (filter.controller = 'defender')],
   [/\bon the battlefield\b/i, () => {}],
   [
     /\bwith (?:mana value|converted mana cost) (\d+) or less\b/i,

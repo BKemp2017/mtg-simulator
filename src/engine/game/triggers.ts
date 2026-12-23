@@ -31,6 +31,8 @@ function triggerApplies(game: Game, card: Card, trigger: Trigger, event: GameEve
   if (trigger.on === 'youAttack' && event.player !== card.controller) return false;
   if (trigger.on === 'sacrificed' && event.player !== card.controller) return false;
   if (trigger.combatOnly && !event.combat) return false;
+  if (trigger.oncePerTurn && card.triggered?.includes(trigger.text)) return false;
+  if (trigger.attacksYou && !(event.def?.kind === 'player' && event.def.id === card.controller)) return false;
   if (trigger.subject === 'self') {
     if (event.card?.id !== card.id) return false;
   } else if (trigger.subject === 'attached') {
@@ -56,6 +58,7 @@ function triggerApplies(game: Game, card: Card, trigger: Trigger, event: GameEve
 function queueTrigger(game: Game, card: Card, trigger: Trigger, event: GameEvent) {
   if (trigger.batch && game.triggers.some((item) => item.card === card.id && item.text === trigger.text))
     return;
+  if (trigger.oncePerTurn) card.triggered = [...(card.triggered ?? []), trigger.text];
   game.triggers.push(
     stackItem(game, 'ability', card, trigger.effects, trigger.text, {
       card: event.card?.id,

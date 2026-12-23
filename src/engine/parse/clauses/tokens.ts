@@ -12,7 +12,7 @@ const artifactToken = (name: string): TokenSpec => ({
   colors: [],
   types: ['Artifact'],
   subtypes: [name],
-  keywords: [],
+  keywords: name === 'Vibranium' ? ['indestructible'] : [],
   text: TOKEN_TEXT[name],
 });
 
@@ -25,7 +25,7 @@ const splitWords = (text: string) => text.trim().split(/\s+/).filter(Boolean);
 
 export const tokenRules: ClauseRule[] = [
   action(
-    pattern`^create (${NUMBER}) (tapped )?(Treasure|Food|Clue|Blood|Map|Gold|Powerstone|Junk) tokens?$`,
+    pattern`^create (${NUMBER}) (tapped )?(Treasure|Food|Clue|Blood|Map|Gold|Powerstone|Vibranium|Junk) tokens?$`,
     ([, count, tapped, kind], { asChoice, who }) => {
       const name = capitalize(kind.toLowerCase());
       return asChoice({

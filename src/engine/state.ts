@@ -152,7 +152,7 @@ export function matches(
 ): boolean {
   return (
     matchesWords(card, filter) &&
-    matchesPlace(card, filter, you, sourceId) &&
+    matchesPlace(game, card, filter, you, sourceId) &&
     matchesNumbers(game, card, filter, printed)
   );
 }
@@ -176,11 +176,19 @@ function matchesWords(card: Card, filter: Filter): boolean {
   return !(filter.colorless && face.colors.length);
 }
 
+/** The player this card, or the creature it's attached to, is attacking. */
+function attackedBy(game: Game, sourceId = -1): number | null {
+  const source = game.cards[sourceId];
+  const target = source?.attacking ?? game.cards[source?.attached ?? -1]?.attacking;
+  return target ? defenderPlayer(game, target) : null;
+}
+
 /** Whose it is, and what it's doing. */
-function matchesPlace(card: Card, filter: Filter, you: number, sourceId?: number): boolean {
+function matchesPlace(game: Game, card: Card, filter: Filter, you: number, sourceId?: number): boolean {
   const yours = card.controller === you;
   if (filter.controller === 'you' && !yours) return false;
   if ((filter.controller === 'opponent' || filter.controller === 'notYou') && yours) return false;
+  if (filter.controller === 'defender' && card.controller !== attackedBy(game, sourceId)) return false;
   if (filter.token !== undefined && card.token !== filter.token) return false;
   if (filter.other && card.id === sourceId) return false;
   if (filter.commander && !card.commander) return false;

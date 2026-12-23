@@ -41,6 +41,7 @@ const freshState = () => ({
   blocking: null,
   blocked: false,
   usedAbilities: [],
+  triggered: undefined,
   spentAbilities: undefined,
   skipUntap: false,
   crewed: false,

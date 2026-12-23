@@ -10,6 +10,7 @@ export const TOKEN_TEXT: Record<string, string> = {
   Clue: '{2}, Sacrifice this token: Draw a card.',
   Blood: '{1}, {T}, Discard a card, Sacrifice this token: Draw a card.',
   Powerstone: '{T}: Add {C}.',
+  Vibranium: '{T}: Add {C}.',
   Map: '{1}, {T}, Sacrifice this token: Target creature you control explores.',
   Junk: '{T}, Sacrifice this token: Exile the top card of your library. You may play that card this turn.',
 };

@@ -44,7 +44,8 @@ export interface Filter {
   notSupertypes?: string[];
   colors?: string[];
   notColors?: string[];
-  controller?: 'you' | 'opponent' | 'notYou';
+  /** 'defender' is whoever the card this is written on is attacking. */
+  controller?: 'you' | 'opponent' | 'notYou' | 'defender';
   token?: boolean;
   other?: boolean;
   keyword?: string;
@@ -146,7 +147,7 @@ export type Effect =
   | { op: 'counter'; spec: TargetSpec; unless?: number }
   | { op: 'mana'; units: string[][] }
   | { op: 'fight'; fighter: Reference; to: Selector }
-  | { op: 'may'; effects: Effect[]; text: string }
+  | { op: 'may'; effects: Effect[]; text: string; oncePerTurn?: boolean }
   | {
       op: 'modal';
       choose: number;
@@ -228,6 +229,10 @@ export interface Trigger {
   turn?: 'you' | 'opponent' | 'any'; // for phase triggers / cast triggers
   condition?: { count: Filter; min: number } | { mostLife: true };
   combatOnly?: boolean;
+  /** Only when you are attacked, not another player or a planeswalker. */
+  attacksYou?: boolean;
+  /** It can only trigger once each turn. */
+  oncePerTurn?: boolean;
   batch?: boolean;
   ready: boolean; // ready = effect is fully automated
 }
@@ -320,6 +325,8 @@ export interface Card {
   blocking: number | null;
   blocked: boolean;
   usedAbilities: number[];
+  /** Once-per-turn abilities that already happened this turn, by their text. */
+  triggered?: string[];
   spentAbilities?: number[];
   skipUntap: boolean;
   crewed: boolean;

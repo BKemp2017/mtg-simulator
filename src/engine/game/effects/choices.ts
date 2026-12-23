@@ -26,7 +26,8 @@ const hasCardsFor = ({ game, player }: EffectRun, effects: Effect[]) =>
   );
 
 export function youMay(run: EffectRun, effect: EffectOf<'may'>): Outcome {
-  const { game, item, name, reply } = run;
+  const { game, item, name, reply, source } = run;
+  if (effect.oncePerTurn && source.triggered?.includes(effect.text)) return;
   const possible =
     hasCardsFor(run, effect.effects) &&
     hasTargets(game, effect.effects, item.controller, item.card) &&
@@ -46,6 +47,7 @@ export function youMay(run: EffectRun, effect: EffectOf<'may'>): Outcome {
     });
     return 'waiting';
   }
+  if (reply.yes && effect.oncePerTurn) source.triggered = [...(source.triggered ?? []), effect.text];
   if (reply.yes) insertEffects(item, run.index, [{ op: 'noop' }, ...effect.effects]);
 }
 

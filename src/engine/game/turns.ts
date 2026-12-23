@@ -85,7 +85,10 @@ export function beginTurn(game: Game) {
     else if (card.counters.stun > 0) card.counters.stun--;
     else if (!hasKeyword(game, card, 'nountap')) card.tapped = false;
   }
-  for (const card of permanents(game)) card.usedAbilities = [];
+  for (const card of permanents(game)) {
+    card.usedAbilities = [];
+    delete card.triggered;
+  }
   game.version++;
 }
 

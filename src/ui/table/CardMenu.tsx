@@ -13,10 +13,10 @@ import { useTable } from './TableContext.ts';
 import { ME } from './useGame.ts';
 
 export function CardMenu({ card: id, x, y }: { card: number; x: number; y: number }) {
-  const { game, phone } = useTable();
+  const { game, phone, prompt } = useTable();
   const card = game.cards[id];
   const isUsable = card.controller === ME && ['hand', 'command', 'battlefield'].includes(card.zone);
-  const [byHand, setByHand] = useState(!isUsable);
+  const [byHand, setByHand] = useState(!isUsable || prompt?.kind === 'manual');
   return (
     <Menu x={x} y={y} withCard>
       {phone && <CardImage def={card.def} face={card.face} size="large" />}
@@ -135,6 +135,16 @@ function PermanentChanges({ card }: { card: Card }) {
         <div className="pair">
           <ByHand change="pump" id={id} power={1} toughness={1}>
             +1/+1 this turn
+          </ByHand>
+          <ByHand change="pump" id={id} power={1} toughness={0}>
+            +1/+0 this turn
+          </ByHand>
+        </div>
+      )}
+      {isType(card, 'Creature') && (
+        <div className="pair">
+          <ByHand change="pump" id={id} power={-1} toughness={-1}>
+            −1/−1 this turn
           </ByHand>
           <ByHand change="damage" id={id} amount={1}>
             1 damage

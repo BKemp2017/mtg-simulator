@@ -40,6 +40,8 @@ export type HandChange =
   | { change: 'destroy'; id: number }
   | { change: 'untapAll'; player: number };
 
+const signed = (amount: number) => (amount < 0 ? `−${-amount}` : `+${amount}`);
+
 function describeHandChange(game: Game, change: HandChange, card: string): string {
   const who = 'player' in change ? game.players[change.player].name : '';
   switch (change.change) {
@@ -54,7 +56,7 @@ function describeHandChange(game: Game, change: HandChange, card: string): strin
     case 'damage':
       return `${change.amount} damage to ${card}`;
     case 'pump':
-      return `${card} gets +${change.power}/+${change.toughness} this turn`;
+      return `${card} gets ${signed(change.power)}/${signed(change.toughness)} this turn`;
     case 'attach':
       return change.to === null ? `${card} unattached` : `${card} attached to ${nameOf(game, change.to)}`;
     case 'copy':

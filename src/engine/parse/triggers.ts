@@ -1,5 +1,6 @@
 // Reads "whenever", "when" and "at the beginning of" abilities.
 import type { Effect, Filter, Reference, Trigger, TriggerOn } from '../types.ts';
+import type { ParsedEffects } from './effects.ts';
 import { parseEffects } from './effects.ts';
 import { parseFilter } from './filters.ts';
 import { NUMBER, capitalize, pattern, toCount } from './words.ts';
@@ -12,6 +13,7 @@ interface Event {
   /** "~ or another creature": it counts itself too. */
   orSelf?: boolean;
   combatOnly?: boolean;
+  attacksYou?: boolean;
   /** What "it" means in the second half. */
   it?: Reference;
   /** "enters or attacks" is really two triggers. */
@@ -85,6 +87,7 @@ const EVENTS: [RegExp, (match: RegExpMatchArray) => Event | null][] = [
     },
   ],
   [/^((?:an?|another|one or more) [^,]+?) (?:dies|die)(?=,)/i, ([, who]) => eventFor('dies', who)],
+  [/^(an? [^,]+?) attacks you(?=,)/i, ([, who]) => eventFor('attacks', who, { attacksYou: true })],
   [/^((?:an?|another|one or more) [^,]+?) attacks?(?=,)/i, ([, who]) => eventFor('attacks', who)],
   [
     /^(an? [^,]+?) deals combat damage to (?:a player|an opponent|one of your opponents)(?=,)/i,
@@ -93,9 +96,10 @@ const EVENTS: [RegExp, (match: RegExpMatchArray) => Event | null][] = [
   [/^(an? [^,]+?) connives(?=,)/i, ([, who]) => eventFor('connives', who)],
   [/^you attack(?: with one or more creatures)?(?=,)/i, () => ({ on: 'youAttack' })],
   [
-    /^(you|an opponent|a player) casts? (an?|another) (.*?)spell(?=,)/i,
-    ([, who, , what]) => {
-      const subject = what.trim() ? subjectFilter(what) : {};
+    /^(you|an opponent|a player) casts? (an?|another) (.*?)spell( with mana value \d+(?: or (?:greater|less))?)?(?=,(?! \d))/i,
+    ([, who, , what, size = '']) => {
+      const description = (what + size).trim();
+      const subject = description ? subjectFilter(description) : {};
       return subject && { on: 'cast', subject, turn: whoseTurn(who), it: 'cause' };
     },
   ],
@@ -131,6 +135,19 @@ function readEvent(text: string): { event: Event; length: number } | null {
 
 const COUNT_CONDITION = pattern`^if you control (?:(${NUMBER}) or more|an?) ([^,]+), `;
 
+const ONCE_PER_TURN = /\s*This ability triggers only once each turn\.$/i;
+
+/** "Defending player" is only certain when the card itself, or what it's attached to, is attacking. */
+function readBody(body: string, { on, subject, it = 'self' }: Event): ParsedEffects {
+  const isAttacker = ['attacks', 'damagesPlayer'].includes(on) && typeof subject === 'string';
+  const known = body.replace(/\bdefending player controls\b/gi, 'the attacked player controls');
+  if (isAttacker && known !== body) {
+    const parsed = parseEffects(capitalize(known), true, it);
+    if (parsed.ready) return parsed;
+  }
+  return parseEffects(capitalize(body), true, it);
+}
+
 /** Usually one trigger. Two for "enters or attacks". Null if the event isn't understood. */
 export function parseTriggers(line: string): Trigger[] | null {
   const rest = line.match(/^(?:When|Whenever|At) (.+)$/s)?.[1];
@@ -151,9 +168,12 @@ export function parseTriggers(line: string): Trigger[] | null {
   }
   const hasOtherCondition = /^if [^,]+, /i.test(body);
   const byHand: Effect[] = [{ op: 'manual', text: line }];
-  const { effects, ready } = hasOtherCondition
-    ? { effects: byHand, ready: false }
-    : parseEffects(capitalize(body), true, event.it ?? 'self');
+  const oncePerTurn = ONCE_PER_TURN.test(body);
+  body = body.replace(ONCE_PER_TURN, '');
+  const read = readBody(body, event);
+  // An X from the cost of the spell isn't known anymore once the permanent is on the battlefield.
+  const usesX = JSON.stringify(read.effects).includes('"kind":"x"');
+  const { effects, ready } = hasOtherCondition || usesX ? { effects: byHand, ready: false } : read;
 
   const trigger: Trigger = {
     on: event.on,
@@ -164,6 +184,8 @@ export function parseTriggers(line: string): Trigger[] | null {
     turn: event.turn,
     condition,
     combatOnly: !!event.combatOnly,
+    ...(event.attacksYou && { attacksYou: true }),
+    ...(oncePerTurn && { oncePerTurn }),
     ready,
     batch: /^(?:(?:you|an opponent) discards? )?one or more/i.test(rest),
   };

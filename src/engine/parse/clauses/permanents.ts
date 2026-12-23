@@ -27,9 +27,7 @@ export const permanentRules: ClauseRule[] = [
   whole(
     /^(?:you may )?(?:have )?(.+?) connives?(?: (\d+|X))?(?:, where X is (.+))?$/i,
     ([, what, count, whereX], { asChoice, context }) => {
-      const isHeOrShe = /^s?he$/i.test(what);
-      if (isHeOrShe && context.lost) return null;
-      const to = remember(parseSelector(isHeOrShe ? 'it' : what, context), context);
+      const to = remember(parseSelector(what, context), context);
       const amount = whereX ? readAmount(whereX, context) : count ? readNumber(count) : fixed(1);
       if (!to || to.sel === 'all' || !amount) return null;
       return asChoice({ op: 'connive', amount, to });

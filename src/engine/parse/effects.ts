@@ -16,8 +16,22 @@ function isUnclear(text: string, context: Context): boolean {
   return context.lost ? PRONOUN.test(text) : context.it === 'self' && THAT_CARD.test(text);
 }
 
+/** On a card about one person, "he", "she" and "her power" always mean the card itself. */
+const nameHeAndShe = (text: string) =>
+  text
+    .replace(/^s?he (?=gets|gains|connives|deals|can't)/i, '~ ')
+    .replace(/\b(?:his|her) (?=power|toughness)/gi, "~'s ")
+    .replace(/\bon (?:him|her)$/i, 'on ~');
+
+/** "Until end of turn, it gains flying and gets +2/+0" is easier to read the other way around. */
+const putDurationLast = (text: string) =>
+  text
+    .replace(/^until end of turn, (.+?)(, where X is .+| for each .+)?$/i, '$1 until end of turn$2')
+    .replace(/^(.+?) gains ([a-z, ]+?) and gets ([+-]\S+)(?= until end of turn)/i, '$1 gets $3 and gains $2');
+
 /** A pronoun that can't be tied to one card for certain makes the clause unknown. Asking beats guessing. */
-export function clause(text: string, context: Context): Effect[] | null {
+export function clause(source: string, context: Context): Effect[] | null {
+  const text = putDurationLast(nameHeAndShe(source));
   if (isUnclear(text, context)) return null;
   const effects = clauseOf(text, context);
   for (const effect of effects ?? []) {
@@ -80,6 +94,10 @@ export function parseEffects(text: string, trigger = false, it: Reference = 'sel
       const followUp = readSentence(tidy(ifYouDo), context);
       choice.effects = [...choice.effects, ...(followUp ?? [{ op: 'manual' as const, text: ifYouDo }])];
       if (!followUp) ready = false;
+      continue;
+    }
+    if (choice?.op === 'may' && /^Do this only once each turn\.?$/i.test(sentence)) {
+      choice.oncePerTurn = true;
       continue;
     }
     const read = readOptional(sentence, context);

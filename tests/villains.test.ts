@@ -1,6 +1,6 @@
 // Connive, choices made at random, and the cards that care about discarding.
 import { describe, expect, it } from 'vitest';
-import { answer, declareAttack, endMainPhase, waiting } from '../src/engine/game.ts';
+import { answer, changeByHand, declareAttack, endMainPhase, waiting } from '../src/engine/game.ts';
 import { permanents, statsOf } from '../src/engine/state.ts';
 import type { Game } from '../src/engine/types.ts';
 import { card, filler, game, hand, land, plains, put, settle, swing } from './helpers.ts';
@@ -61,6 +61,79 @@ describe('Doctor Doom', () => {
   });
 });
 const settleOne = (state: Game) => answer(state, { targets: state.pending!.options!.slice(0, 1) });
+
+describe('Killmonger', () => {
+  const killmonger = card('Killmonger, Ruthless Usurper', 'Legendary Creature — Human Villain', {
+    pt: '3/3',
+    text: 'Trample\nWhenever Killmonger attacks, he gets +1/+0 until end of turn for each artifact defending player controls.\nWhenever Killmonger deals combat damage to a player, that player sacrifices an artifact of their choice and you create a Treasure token.',
+  });
+  const relic = card('Relic', 'Artifact');
+  it('counts the artifacts of the player he attacks, then takes one', () => {
+    const state = game('dummy');
+    const attacker = put(state, killmonger);
+    put(state, relic); // yours doesn't count
+    put(state, relic, 1);
+    put(state, relic, 1);
+    swing(state, [attacker.id]);
+    settle(state);
+    expect(state.players[1].life).toBe(35);
+    expect(state.players[1].battlefield).toHaveLength(1);
+    expect(permanents(state).filter((other) => other.token)).toHaveLength(1);
+  });
+});
+
+describe('abilities that work once each turn', () => {
+  const strucker = card('Baron Strucker', 'Legendary Creature — Human Villain', {
+    pt: '2/2',
+    text: 'Whenever another Villain you control enters, you may have it connive. Do this only once each turn.',
+  });
+  const watcher = card('Watcher', 'Creature — Human', {
+    pt: '1/1',
+    text: 'Whenever another creature you control enters, draw a card. This ability triggers only once each turn.',
+  });
+  const arrive = (state: Game, raw = sneak) => {
+    changeByHand(state, { change: 'move', id: hand(state, raw).id, to: 'battlefield', controller: 0 });
+  };
+  it('asks again if you said no, but not once you said yes', () => {
+    const state = game('dummy');
+    put(state, strucker);
+    arrive(state);
+    answer(state, { yes: false });
+    arrive(state);
+    expect(state.pending?.kind).toBe('yesno');
+    answer(state, { yes: true });
+    settle(state);
+    arrive(state);
+    expect(state.pending).toBeNull();
+  });
+  it('triggers once, then again on a later turn', () => {
+    const state = game('dummy');
+    const creature = put(state, watcher);
+    arrive(state);
+    arrive(state);
+    expect(state.players[0].hand).toHaveLength(1);
+    expect(creature.triggered).toHaveLength(1);
+    endMainPhase(state);
+    if (waiting(state)?.kind === 'attack') declareAttack(state, []);
+    if (state.phase === 'main2') endMainPhase(state);
+    expect(creature.triggered).toBeUndefined();
+  });
+});
+
+describe('Storm', () => {
+  const storm = card('Storm, Queen of Wakanda', 'Legendary Creature — Mutant Hero', {
+    pt: '4/5',
+    text: "Flying\nWhenever Storm attacks, until end of turn, another target attacking creature gains flying and gets +X/+0, where X is Storm's power.\nWhenever a creature with flying attacks you, Storm deals damage equal to her power to that creature.",
+  });
+  it('lifts another attacker', () => {
+    const state = game('dummy');
+    const [leader, other] = [put(state, storm), put(state, sneak)];
+    hand(state, plains);
+    swing(state, [leader.id, other.id]);
+    settle(state);
+    expect(state.players[1].life).toBeLessThanOrEqual(40 - 4 - 6);
+  });
+});
 
 describe('Typhoid Mary', () => {
   it('picks for you when you have not discarded', () => {
