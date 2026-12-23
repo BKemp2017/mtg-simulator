@@ -6,6 +6,7 @@ import {
   canActivate,
   canCast,
   canPlayLand,
+  cardToReveal,
   cast,
   declareAttack,
   declareBlocks,
@@ -139,7 +140,10 @@ function rateLand({ game, playerId, mana }: Situation, id: number, faceIndex: nu
   const newColors = [...makes].filter((color) => color !== 'C' && !have.has(color));
   const { tapped, unless } = script.enters;
   const conditionMet =
-    typeof unless === 'object' && countMatching(game, unless.count, playerId) >= (unless.min ?? 0);
+    typeof unless === 'object' &&
+    ('reveal' in unless
+      ? cardToReveal(game, playerId, unless.reveal, id) !== undefined
+      : countMatching(game, unless.count, playerId) >= (unless.min ?? 0));
   const entersTapped = !!tapped && !conditionMet;
   // One more mana this turn would let me cast something I can't cast yet.
   const wantNow = [...player.hand, ...player.command].some((other) => {
@@ -186,7 +190,7 @@ function rateCast(situation: Situation, id: number, faceIndex: number): Ranked |
   if (face.cost.includes('X')) {
     while (x < 20 && planMana(game, playerId, cost, x + 1)) x++;
     if (!x) return null;
-  }
+  } else if (face.script.additionalCost?.life === 'X') x = bestLifeToPay(situation, card, face);
   if (!canCast(game, playerId, id, faceIndex, x).ok) return null;
 
   const price = costValue(cost) + x;
@@ -198,6 +202,18 @@ function rateCast(situation: Situation, id: number, faceIndex: number): Ranked |
       why += ` It uses ${price >= mana ? 'all' : 'nearly all'} of your mana, so nothing goes to waste.`;
   }
   return { action: { type: 'cast', id, face: faceIndex, x }, score, why };
+}
+
+const LIFE_TO_KEEP = 8;
+/** "Pay X life": the X that does the most for what it costs. */
+function bestLifeToPay({ game, playerId }: Situation, card: Card, face: Face): number {
+  const most = Math.min(15, game.players[playerId].life - LIFE_TO_KEEP);
+  let best = { x: 0, worth: 0 };
+  for (let x = 1; x <= most; x++) {
+    const worth = totalWorth(game, face.script.spell, playerId, card.id, x) - x * 0.35;
+    if (worth > best.worth) best = { x, worth };
+  }
+  return best.x;
 }
 
 interface SpellOption extends Situation {
@@ -353,7 +369,10 @@ function rateUse(situation: Situation, card: Card, ability: Activated): Rating {
     return { score: 2 + worth * 0.3, why: 'You have spare mana, so make the attack hit harder.' };
   }
   const score =
-    worth - (cost.life ?? 0) * 0.5 + (price === 0 ? 2 : 0) - (cost.tap && isType(card, 'Creature') ? 1 : 0);
+    worth -
+    (cost.life === 'X' ? 0 : (cost.life ?? 0)) * 0.5 +
+    (price === 0 ? 2 : 0) -
+    (cost.tap && isType(card, 'Creature') ? 1 : 0);
   if (score <= 1.2 || some('manual')) return NOT_NOW;
   return { score: 2 + score * 0.7, why: "It's extra value from mana you'd otherwise leave unused." };
 }

@@ -15,6 +15,7 @@ import type { SelectionTools } from './useSelection.ts';
 export interface XChoice {
   card: number;
   most: number;
+  inLife?: boolean;
   finish: (x: number) => Move;
 }
 
@@ -44,10 +45,17 @@ export function useCardActions(options: Options) {
 
   const playCard = (id: number, face = 0) => {
     const card = game.cards[id];
-    const { types, cost } = getDef(card.def).faces[face];
+    const { types, cost, script } = getDef(card.def).faces[face];
     if (types.includes('Land')) return act((game) => playLand(game, ME, id, face));
     const verdict = canCast(game, ME, id, face);
     if (!verdict.ok) return say(verdict.why);
+    if (script.additionalCost?.life === 'X')
+      return chooseX({
+        card: id,
+        most: game.players[ME].life - 1,
+        inLife: true,
+        finish: (x) => (game) => cast(game, ME, id, { face, x }),
+      });
     if (!cost.includes('X')) return act((game) => cast(game, ME, id, { face }));
     chooseX({
       card: id,

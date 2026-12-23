@@ -57,6 +57,8 @@ export const KEYWORDS = [
   'intimidate',
   'prowess',
   'dethrone',
+  'melee',
+  'changeling',
   'infect',
   'wither',
   'plainswalk',

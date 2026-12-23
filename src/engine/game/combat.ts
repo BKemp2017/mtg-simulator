@@ -14,7 +14,7 @@ import type { Card, Game, Player, Target } from '../types.ts';
 import { damage } from './damage.ts';
 import { listNames, say } from './log.ts';
 import { pump } from './stack.ts';
-import { fireTriggers } from './triggers.ts';
+import { fireTriggers, stackItem } from './triggers.ts';
 
 export interface Attack {
   id: number;
@@ -59,8 +59,23 @@ export function declareAttack(game: Game, chosen: Attack[]) {
   }
   for (const { id, def } of attacks)
     fireTriggers(game, 'attacks', { card: game.cards[id], player: defenderPlayer(game, def), def });
+  addMelee(game, attacks);
   if (attacks.length) fireTriggers(game, 'youAttack', { player: game.active });
   pump(game);
+}
+
+/** 702.121a: +1/+1 for each opponent attacked. Planeswalkers don't count. */
+function addMelee(game: Game, attacks: Attack[]) {
+  const attacked = new Set(attacks.filter(({ def }) => def.kind === 'player').map(({ def }) => def.id));
+  const size = { kind: 'number', value: attacked.size } as const;
+  for (const { id } of attacks) {
+    const card = game.cards[id];
+    if (!hasKeyword(game, card, 'melee')) continue;
+    const itself = { sel: 'ref', ref: 'self' } as const;
+    const bonus = { op: 'pump', power: size, toughness: size, keywords: [], to: itself } as const;
+    const text = 'Melee: gets +1/+1 this turn for each opponent you attacked.';
+    game.triggers.push(stackItem(game, 'ability', card, [{ ...bonus, keywords: [] }], text));
+  }
 }
 
 export function declareBlocks(game: Game, playerId: number, blocks: { blocker: number; attacker: number }[]) {

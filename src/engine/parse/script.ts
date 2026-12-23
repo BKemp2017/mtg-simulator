@@ -220,7 +220,8 @@ const readManaAbility: LineReader = ({ raw, line, script }) => {
   const cost = costText && parseCost(costText);
   const [, mana, after] = body?.match(/^Add ([^.]+)\.?(.*)$/s) ?? [];
   const units = mana && manaUnits(mana);
-  if (!cost || !units) return false;
+  if (!cost || !units || cost.life === 'X') return false;
+  const fixedLife = cost.life;
 
   const pain = after.match(/~ deals (\d) damage to you/i)?.[1];
   const rest = after.replace(/~ deals \d damage to you\.?/i, '').trim();
@@ -229,7 +230,7 @@ const readManaAbility: LineReader = ({ raw, line, script }) => {
   if (condition && filter) {
     filter.controller = 'you';
     const min = condition[1] ? toCount(condition[1]) : 1;
-    script.mana.push({ units, cost, pain: pain ? +pain : cost.life, requires: { filter, min } });
+    script.mana.push({ units, cost, pain: pain ? +pain : fixedLife, requires: { filter, min } });
     return true;
   }
   // Better to leave the ability out than to give mana when the card wouldn't.
@@ -237,7 +238,7 @@ const readManaAbility: LineReader = ({ raw, line, script }) => {
     script.unread.push(raw);
     return true;
   }
-  script.mana.push({ units, cost, pain: pain ? +pain : cost.life });
+  script.mana.push({ units, cost, pain: pain ? +pain : fixedLife });
   if (rest) script.unread.push(rest);
   return true;
 };
@@ -250,7 +251,7 @@ const readActivated: LineReader = ({ raw, line, script }) => {
   if (!costText) return false;
   const cost = parseCost(costText);
   const body = text.replace(
-    /\s*Activate only (as a sorcery|once each turn|as a sorcery and only once each turn)\.?/gi,
+    /\s*Activate only (as a sorcery|once each turn|as a sorcery and only once each turn|during your turn(?=\.|$))\.?/gi,
     '',
   );
   if (!cost || /Activate (this ability )?only/i.test(body)) {
@@ -262,6 +263,7 @@ const readActivated: LineReader = ({ raw, line, script }) => {
     cost,
     sorcerySpeed: /Activate only as a sorcery/i.test(text),
     oncePerTurn: /Activate only once each turn/i.test(text),
+    ...(/Activate only during your turn/i.test(text) && { yourTurnOnly: true }),
     ...(/^(?:Exhaust|Power-up) — /.test(raw) && { onceEver: true }),
     effects: parseEffects(body).effects,
   });

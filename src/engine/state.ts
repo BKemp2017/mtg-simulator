@@ -29,7 +29,7 @@ export const opponents = (game: Game, playerId: number) =>
   game.players.filter((player) => player.id !== playerId && !player.lost);
 export const isType = (card: Card, type: string) =>
   (type === 'Creature' && card.crewed) || faceOf(card).types.includes(type);
-export const manaValueOf = (card: Card) => (card.token ? 0 : getDef(card.def).manaValue);
+export const manaValueOf = (card: Card) => getDef(card.def).manaValue;
 
 export interface Stats {
   power: number;
@@ -128,12 +128,15 @@ export const hasKeyword = (game: Game, card: Card, keyword: string) =>
   statsOf(game, card).keywords.has(keyword);
 export const lastKnownOf = (game: Game, card: Card): LastKnown => {
   const stats = statsOf(game, card);
+  // 202.3e: while a spell is on the stack, X counts toward its mana value.
+  const x = card.zone === 'stack' ? (game.stack.find((item) => item.card === card.id)?.x ?? 0) : 0;
+  const xSymbols = x ? faceOf(card).cost.filter((symbol) => symbol === 'X').length : 0;
   return {
     controller: card.controller,
     owner: card.owner,
     power: stats.power,
     toughness: stats.toughness,
-    manaValue: manaValueOf(card),
+    manaValue: manaValueOf(card) + x * xSymbols,
   };
 };
 
@@ -157,11 +160,23 @@ export function matches(
   );
 }
 
+const NOT_CREATURE_TYPES = new Set(
+  (
+    'Aura Background Cartouche Case Class Curse Role Room Rune Saga Shrine Shard Plan ' +
+    'Equipment Vehicle Fortification Contraption Attraction Spacecraft ' +
+    'Treasure Food Clue Blood Map Gold Powerstone Vibranium Junk Incubator ' +
+    'Plains Island Swamp Mountain Forest Desert Gate Locus Lair Mine Tower Cave Sphere Town ' +
+    'Adventure Arcane Lesson Trap Omen'
+  ).split(' '),
+);
 /** What's printed on it: types, subtypes and colors. */
 function matchesWords(card: Card, filter: Filter): boolean {
   const face = faceOf(card);
   const hasType = (type: string) => isType(card, type);
-  const hasSubtype = (type: string) => face.subtypes.includes(type);
+  // 702.73a: a changeling is every creature type.
+  const isEveryType = face.script.keywords.includes('changeling');
+  const hasSubtype = (type: string) =>
+    face.subtypes.includes(type) || (isEveryType && !NOT_CREATURE_TYPES.has(type));
   const hasSupertype = (type: string) => face.supertypes.includes(type);
   const hasColor = (color: string) => face.colors.includes(color);
   if (filter.types && !(filter.allTypes ? filter.types.every(hasType) : filter.types.some(hasType)))
@@ -188,6 +203,7 @@ function matchesPlace(game: Game, card: Card, filter: Filter, you: number, sourc
   const yours = card.controller === you;
   if (filter.controller === 'you' && !yours) return false;
   if ((filter.controller === 'opponent' || filter.controller === 'notYou') && yours) return false;
+  if (typeof filter.controller === 'object' && card.controller !== filter.controller.player) return false;
   if (filter.controller === 'defender' && card.controller !== attackedBy(game, sourceId)) return false;
   if (filter.token !== undefined && card.token !== filter.token) return false;
   if (filter.other && card.id === sourceId) return false;
@@ -233,7 +249,9 @@ export function amountOf(game: Game, amount: Amount, you: number, self?: Card, i
     case 'opponentCount':
       return opponents(game, you).length;
     case 'previous':
-      return item?.previousAmount ?? 0;
+      return (item?.previousAmount ?? 0) * (amount.times ?? 1);
+    case 'discarded':
+      return (game.players[you].discarded ?? 0) * (amount.times ?? 1);
     case 'count': {
       const { zone, filter, times = 1 } = amount;
       if (!zone) return countMatching(game, filter, you, self?.id) * times;
@@ -341,6 +359,7 @@ export function cloneGame(game: Game): Game {
     manaPool: { ...player.manaPool },
     timesCast: { ...player.timesCast },
     commanderDamage: { ...player.commanderDamage },
+    ...(player.castThisTurn && { castThisTurn: player.castThisTurn.slice() }),
     counters: { ...player.counters },
   });
   return {

@@ -1,7 +1,7 @@
 // Clauses about damage and fighting.
 import type { Amount, Effect, Reference } from '../../types.ts';
 import type { Context } from '../amounts.ts';
-import { readAmount } from '../amounts.ts';
+import { readAmount, readEach } from '../amounts.ts';
 import { clause } from '../effects.ts';
 import { parseFilter } from '../filters.ts';
 import { parseSelector, parseTarget, remember } from '../targets.ts';
@@ -81,10 +81,7 @@ export const damageRules: ClauseRule[] = [
       const aboutSource = { ...context, it: from };
       let amount = count ? readNumber(count) : readAmount(equalTo, aboutSource);
       if (whereX) amount = readAmount(whereX, aboutSource);
-      if (forEach) {
-        const filter = parseFilter(forEach);
-        amount = filter && count ? { kind: 'count', filter, times: toCount(count) } : null;
-      }
+      if (forEach) amount = count ? readEach(forEach, toCount(count)) : null;
       return amount && readDamageTo(to, amount, from, context);
     },
   ),

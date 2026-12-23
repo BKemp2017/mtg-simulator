@@ -3,7 +3,7 @@ export { say, listNames } from './game/log.ts';
 export { random, shuffle, shuffleLibrary } from './game/random.ts';
 export type { SeatSpec } from './game/setup.ts';
 export { newGame } from './game/setup.ts';
-export { createCard, move, createToken, drawCards, mill, discard } from './game/zones.ts';
+export { cardToReveal, createCard, move, createToken, drawCards, mill, discard } from './game/zones.ts';
 export { targetSpecOf, legalTargets, isHarmful, hasTargets } from './game/targets.ts';
 export { answer } from './game/prompts.ts';
 export { payMana, tapMana, manaCostOf } from './game/costs.ts';

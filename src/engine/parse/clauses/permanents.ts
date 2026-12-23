@@ -1,7 +1,6 @@
 // Clauses about things already on the battlefield: destroying, bouncing, counters, and "until end of turn".
-import type { Amount, Effect, Filter } from '../../types.ts';
-import { readAmount } from '../amounts.ts';
-import { parseFilter } from '../filters.ts';
+import type { Amount, Effect } from '../../types.ts';
+import { readAmount, readEach } from '../amounts.ts';
 import { allOf, parseSelector, pluralFilter, remember } from '../targets.ts';
 import { NUMBER, fixed, pattern, readKeywords, readNumber } from '../words.ts';
 import type { Clause, ClauseRule } from './rules.ts';
@@ -17,9 +16,10 @@ const giveKeywords = (to: Extract<Effect, { op: 'pump' }>['to'], keywords: strin
 ];
 
 /** "+1/+1 for each Elf": multiplies a plain number by a count. */
-function perThing(amount: Amount | null, filter: Filter | null): Amount | null {
-  if (!filter || amount?.kind !== 'number') return null;
-  return amount.value ? { kind: 'count', filter, times: amount.value } : amount;
+function perThing(amount: Amount | null, things: string): Amount | null {
+  if (amount?.kind !== 'number') return null;
+  const each = readEach(things, amount.value);
+  return amount.value ? each : each && amount;
 }
 
 export const permanentRules: ClauseRule[] = [
@@ -57,10 +57,7 @@ export const permanentRules: ClauseRule[] = [
     ([, count, kind, what, forEach], { asChoice, context }) => {
       const to = remember(parseSelector(what, context), context);
       let amount: Amount | null = readNumber(count);
-      if (forEach) {
-        const filter = parseFilter(forEach);
-        amount = filter && { kind: 'count', filter };
-      }
+      if (forEach) amount = readEach(forEach);
       return to && amount && asChoice({ op: 'counters', amount, kind: kind.toLowerCase(), to });
     },
   ),
@@ -75,10 +72,7 @@ export const permanentRules: ClauseRule[] = [
         const x = readAmount(whereX, clause.context);
         sizes = sizes.map((size) => (size?.kind === 'x' ? x : size));
       }
-      if (forEach) {
-        const filter = parseFilter(forEach);
-        sizes = sizes.map((size) => perThing(size, filter));
-      }
+      if (forEach) sizes = sizes.map((size) => perThing(size, forEach));
       const [powerChange, toughnessChange] = sizes;
       if (!to || !keywords || !powerChange || !toughnessChange) return null;
       return [

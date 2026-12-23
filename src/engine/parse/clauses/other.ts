@@ -1,5 +1,5 @@
 // Everything else: counterspells, mana, extra turns and combats.
-import { manaUnits } from '../costs.ts';
+import { manaUnits, symbols } from '../costs.ts';
 import { parseFilter } from '../filters.ts';
 import { fixed } from '../words.ts';
 import type { ClauseRule } from './rules.ts';
@@ -16,6 +16,11 @@ export const otherRules: ClauseRule[] = [
   action(/^add (.+)$/i, ([, mana]) => {
     const units = manaUnits(mana);
     return units && [{ op: 'mana', units }];
+  }),
+  // Only ever as part of "you may pay {1}. If you do, …"
+  whole(/^pay ((?:\{[^}]+\})+)$/i, ([, price]) => {
+    const mana = symbols(price);
+    return mana.some((symbol) => /[XE]/.test(symbol)) ? null : [{ op: 'pay', mana }];
   }),
   action(/^proliferate$/i, () => [{ op: 'proliferate' }]),
   whole(/^you win the game$/i, () => [{ op: 'win' }]),

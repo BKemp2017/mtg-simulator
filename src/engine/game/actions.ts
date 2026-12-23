@@ -59,6 +59,8 @@ export function cast(
   game.stack.push(item);
   say(game, playerId, `casts ${cardFace.name}${o.x ? ` with X = ${o.x}` : ''}.`, id);
   if (cardFace.script.additionalCost) payExtras(game, playerId, cardFace.script.additionalCost, card, item);
+  const player = game.players[playerId];
+  player.castThisTurn = [...(player.castThisTurn ?? []), id];
   fireTriggers(game, 'cast', { card, player: playerId });
   pump(game);
   return { ok: true };

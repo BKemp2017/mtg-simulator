@@ -57,6 +57,9 @@ const HANDLERS: { [Op in Effect['op']]: (run: EffectRun, effect: EffectOf<Op>) =
   manual: choices.doByHand,
   modal: nothing, // modes are chosen when the spell is announced
   pick: nothing, // only chooses a target for a later effect
+  copyToken: onPermanents.copyToken,
+  forEachOpponent: choices.forEachOpponent,
+  pay: choices.pay,
   noop: nothing,
 };
 

@@ -51,6 +51,15 @@ const RULES: StaticRule[] = [
     },
   ],
   [
+    /^As ~ enters, you may reveal an? (.+?) card from your hand\. If you don't, (?:~|it) enters tapped$/i,
+    ([, what], { enters }) => {
+      const reveal = parseFilter(what);
+      if (!reveal) return false;
+      enters.tapped = true;
+      enters.unless = { reveal };
+    },
+  ],
+  [
     /^As ~ enters, you may pay (\d) life\. If you don't, it enters tapped$/i,
     ([, life], { enters }) => void (enters.shock = +life),
   ],

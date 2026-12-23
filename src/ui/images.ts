@@ -12,7 +12,7 @@ export function imageUrl(card: CardDef, face = 0, size: 'normal' | 'large' = 'no
     return imageId ? `/img/${size}/${imageId}-front.jpg` : null;
   }
   const side = face && card.raw.hasBackImage ? 'back' : 'front';
-  return `/img/${size}/${card.id}-${side}.jpg`;
+  return `/img/${size}/${card.raw.copyOf?.id ?? card.id}-${side}.jpg`;
 }
 
 const tokenImages = new Map<string, string>();

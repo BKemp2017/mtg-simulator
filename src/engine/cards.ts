@@ -1,5 +1,5 @@
 // Compiles Scryfall card objects into engine definitions and keeps them in a registry.
-import type { CardDef, Face, RawCard, RawFace, TokenSpec } from './types.ts';
+import type { CardDef, CopyChanges, Face, RawCard, RawFace, TokenSpec } from './types.ts';
 import { parseScript, symbols } from './parse.ts';
 
 const defs = new Map<string, CardDef>();
@@ -57,6 +57,7 @@ export function define(raw: RawCard): CardDef {
   const faces = rawFaces.map((face) =>
     readFace(face, raw.card_faces && !face.colors ? raw.colors : undefined),
   );
+  if (raw.copyOf) for (const face of faces) changeCopy(face, raw.copyOf.changes);
   const definition: CardDef = {
     id: raw.id,
     name: raw.name,
@@ -69,6 +70,34 @@ export function define(raw: RawCard): CardDef {
   };
   defs.set(raw.id, definition);
   return definition;
+}
+
+function changeCopy(face: Face, { notLegendary, keywords = [], subtypes = [] }: CopyChanges) {
+  if (notLegendary) {
+    face.supertypes = face.supertypes.filter((word) => word !== 'Legendary');
+    face.typeLine = face.typeLine.replace('Legendary ', '');
+  }
+  const newTypes = subtypes.filter((word) => !face.subtypes.includes(word));
+  if (newTypes.length) {
+    face.typeLine += (face.subtypes.length ? ' ' : ' — ') + newTypes.join(' ');
+    face.subtypes = [...face.subtypes, ...newTypes];
+  }
+  const newKeywords = keywords.filter((word) => !face.script.keywords.includes(word));
+  face.script = { ...face.script, keywords: [...face.script.keywords, ...newKeywords] };
+}
+
+/** The definition for a token that copies a card. A copy of a copy keeps the first copy's changes. */
+export function defineCopy(id: string, changes: CopyChanges): CardDef {
+  const { raw } = getDef(id);
+  const before = raw.copyOf?.changes;
+  const all: CopyChanges = {
+    notLegendary: !!(changes.notLegendary || before?.notLegendary),
+    keywords: [...new Set([...(before?.keywords ?? []), ...(changes.keywords ?? [])])].sort(),
+    subtypes: [...new Set([...(before?.subtypes ?? []), ...(changes.subtypes ?? [])])].sort(),
+  };
+  const original = raw.copyOf?.id ?? raw.id;
+  const newId = [original, 'copy', all.notLegendary, all.keywords, all.subtypes].join(':');
+  return define({ ...raw, id: newId, copyOf: { id: original, changes: all } });
 }
 
 /** Tokens with the same stats share a definition. */

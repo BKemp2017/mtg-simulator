@@ -31,6 +31,15 @@ export interface RawCard extends RawFace {
   scryfall_uri?: string;
   hasBackImage?: boolean;
   token?: boolean;
+  /** Set on a token that copies another card, with whatever is different about it. */
+  copyOf?: { id: string; changes: CopyChanges };
+}
+
+/** "Except it isn't legendary, it has haste, and it's an Illusion in addition to its other types." */
+export interface CopyChanges {
+  notLegendary?: boolean;
+  keywords?: string[];
+  subtypes?: string[];
 }
 
 export type Zone = 'library' | 'hand' | 'battlefield' | 'graveyard' | 'exile' | 'command' | 'stack' | 'gone';
@@ -45,7 +54,7 @@ export interface Filter {
   colors?: string[];
   notColors?: string[];
   /** 'defender' is whoever the card this is written on is attacking. */
-  controller?: 'you' | 'opponent' | 'notYou' | 'defender';
+  controller?: 'you' | 'opponent' | 'notYou' | 'defender' | { player: number };
   token?: boolean;
   other?: boolean;
   keyword?: string;
@@ -70,7 +79,10 @@ export type Amount =
   | { kind: 'x' }
   | { kind: 'count'; filter: Filter; times?: number; zone?: 'graveyard' | 'hand' }
   | { kind: 'stat'; stat: 'power' | 'toughness' | 'manaValue'; of: Reference }
-  | { kind: 'previous' }
+  /** How many cards or creatures the step before this one dealt with. */
+  | { kind: 'previous'; times?: number }
+  /** Cards you've discarded this turn. */
+  | { kind: 'discarded'; times?: number }
   | { kind: 'opponentCount' };
 
 /** Who or what a later clause points back at. */
@@ -94,7 +106,7 @@ export type Selector =
 export type Effect =
   | { op: 'draw' | 'mill' | 'scry' | 'surveil' | 'gain' | 'lose'; amount: Amount; who: Who }
   | { op: 'playerCounter'; kind: string; amount: Amount; who: Who }
-  | { op: 'discard'; amount: Amount; who: Who; random?: boolean; hand?: boolean }
+  | { op: 'discard'; amount: Amount; who: Who; random?: boolean; hand?: boolean; filter?: Filter }
   | { op: 'sacrifice'; amount: Amount; who: Who; filter: Filter; greatest?: boolean }
   | {
       op: 'damage';
@@ -129,6 +141,17 @@ export type Effect =
     }
   | { op: 'token'; amount: Amount; token: TokenSpec; tapped?: boolean; attacking?: boolean; who: Who }
   | {
+      op: 'copyToken';
+      of: Selector;
+      amount: Amount;
+      changes: CopyChanges;
+      tapped?: boolean;
+      attacking?: boolean;
+      /** What happens to the tokens at the beginning of the next end step. */
+      atEnd?: 'exile' | 'sacrifice';
+      who: Who;
+    }
+  | {
       op: 'search';
       filter: Filter;
       amount: number;
@@ -156,6 +179,9 @@ export type Effect =
       random?: 'always' | 'unlessDiscarded';
       modes: { text: string; effects: Effect[] }[];
     }
+  /** Done once for each opponent, with a separate target for each. */
+  | { op: 'forEachOpponent'; effects: Effect[] }
+  | { op: 'pay'; mana: string[] }
   | { op: 'attach'; to: Selector }
   | { op: 'crew'; amount: number }
   | { op: 'extraLand' | 'extraCombat' | 'extraTurn' | 'win' | 'noop' | 'proliferate' }
@@ -179,8 +205,10 @@ export interface Cost {
   sacrificeSelf?: boolean;
   sacrifice?: Filter;
   sacrificeCount?: number;
-  life?: number;
+  life?: number | 'X';
   discard?: number;
+  /** "Discard a land card" */
+  discardFilter?: Filter;
   loyalty?: number;
   exert?: boolean;
 }
@@ -190,6 +218,7 @@ export interface Activated {
   effects: Effect[];
   sorcerySpeed?: boolean;
   oncePerTurn?: boolean;
+  yourTurnOnly?: boolean;
   /** once for as long as it stays on the battlefield */ onceEver?: boolean;
   zone?: 'hand' | 'battlefield';
   label?: string;
@@ -216,6 +245,7 @@ export type TriggerOn =
   | 'gainLife'
   | 'draws'
   | 'discards'
+  | 'cycled'
   | 'connives'
   | 'youAttack'
   | 'sacrificed'
@@ -233,6 +263,8 @@ export interface Trigger {
   attacksYou?: boolean;
   /** It can only trigger once each turn. */
   oncePerTurn?: boolean;
+  /** "Your second card each turn", "their first noncreature spell each turn" */
+  nth?: number;
   batch?: boolean;
   ready: boolean; // ready = effect is fully automated
 }
@@ -265,7 +297,7 @@ export interface Script {
   additionalCost?: Cost;
   enters: {
     tapped?: boolean;
-    unless?: { count: Filter; min?: number; max?: number } | 'twoOpponents';
+    unless?: { count: Filter; min?: number; max?: number } | 'twoOpponents' | { reveal: Filter };
     shock?: number;
     counters?: { amount: Amount; kind: string };
   };
@@ -329,6 +361,8 @@ export interface Card {
   triggered?: string[];
   spentAbilities?: number[];
   skipUntap: boolean;
+  /** A token that only stays until the next end step. */
+  atEnd?: 'exile' | 'sacrifice';
   crewed: boolean;
   /** Waiting on a question: go to the command zone (903.9a)? Pay life to enter untapped? `loose` marks an Aura whose host left. */
   askCommandZone: boolean;
@@ -362,6 +396,9 @@ export interface Player {
   damageDealt: number;
   /** Cards discarded this turn. Missing in games saved before this was counted. */
   discarded?: number;
+  /** Cards drawn this turn, and spells cast this turn. */
+  drawn?: number;
+  castThisTurn?: number[];
   /** Counts shuffles, so the table knows when to animate one. */
   shuffles: number;
   /** Poison, energy, experience and anything else a player collects. */

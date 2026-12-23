@@ -5,12 +5,14 @@ interface XPickerProps {
   name: string;
   /** The largest X you can pay for. */
   most: number;
+  /** Paid with life instead of mana, as on Toxic Deluge. */
+  inLife?: boolean;
   choose: (x: number) => void;
   close: () => void;
 }
 
-export function XPicker({ name, most, choose, close }: XPickerProps) {
-  const [x, setX] = useState(most);
+export function XPicker({ name, most, inLife, choose, close }: XPickerProps) {
+  const [x, setX] = useState(inLife ? 0 : most);
   return (
     <div className="modal soft">
       <form
@@ -23,7 +25,9 @@ export function XPicker({ name, most, choose, close }: XPickerProps) {
         }}
       >
         <h2>{name}: choose X</h2>
-        <p className="dim">With your mana, X can be up to {most}.</p>
+        <p className="dim">
+          {inLife ? `You pay X life, up to ${most}.` : `With your mana, X can be up to ${most}.`}
+        </p>
         <input
           type="number"
           min={0}

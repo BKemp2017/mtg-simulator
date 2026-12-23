@@ -32,6 +32,7 @@ function triggerApplies(game: Game, card: Card, trigger: Trigger, event: GameEve
   if (trigger.on === 'sacrificed' && event.player !== card.controller) return false;
   if (trigger.combatOnly && !event.combat) return false;
   if (trigger.oncePerTurn && card.triggered?.includes(trigger.text)) return false;
+  if (trigger.nth && trigger.nth !== timesThisTurn(game, card, trigger, event)) return false;
   if (trigger.attacksYou && !(event.def?.kind === 'player' && event.def.id === card.controller)) return false;
   if (trigger.subject === 'self') {
     if (event.card?.id !== card.id) return false;
@@ -55,9 +56,28 @@ function triggerApplies(game: Game, card: Card, trigger: Trigger, event: GameEve
   return true;
 }
 
+/** Which card drawn or spell cast this turn is this, for the player it happened to? */
+function timesThisTurn(game: Game, card: Card, { on, subject }: Trigger, { player: id }: GameEvent): number {
+  const player = game.players[id ?? card.controller];
+  if (on === 'draws') return player.drawn ?? 0;
+  const spells = (player.castThisTurn ?? []).map((spell) => game.cards[spell]);
+  if (typeof subject !== 'object') return spells.length;
+  return spells.filter((spell) => matches(game, spell, subject, card.controller, card.id)).length;
+}
+
+/** For things a card notices about itself from outside the battlefield, such as being cycled. */
+export function fireOwnTriggers(game: Game, on: TriggerOn, card: Card, event: GameEvent) {
+  for (const trigger of faceOf(card).script.triggers)
+    if (trigger.on === on) queueTrigger(game, card, trigger, event);
+}
+
 function queueTrigger(game: Game, card: Card, trigger: Trigger, event: GameEvent) {
-  if (trigger.batch && game.triggers.some((item) => item.card === card.id && item.text === trigger.text))
-    return;
+  // "One or more" triggers once, however many there were. For damage, that's once for each player hit.
+  const alreadyWaiting = (item: StackItem) =>
+    item.card === card.id &&
+    item.text === trigger.text.replace(/~/g, faceOf(card).name) &&
+    (trigger.on !== 'damagesPlayer' || item.cause?.player === event.player);
+  if (trigger.batch && game.triggers.some(alreadyWaiting)) return;
   if (trigger.oncePerTurn) card.triggered = [...(card.triggered ?? []), trigger.text];
   game.triggers.push(
     stackItem(game, 'ability', card, trigger.effects, trigger.text, {

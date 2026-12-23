@@ -29,6 +29,28 @@ const NOTHING_TO_DO =
 const THIRD_PERSON =
   /^(draw|discard|lose|gain|mill|sacrifice|create|put|search|scrie|surveil|exile|return|get)s\b/i;
 
+/**
+ * "For each opponent, exile up to one target creature that player controls" picks a target per
+ * opponent. "For each opponent, create a Treasure token" just counts them.
+ */
+function readForEachOpponent(text: string, context: Context): Effect[] | null {
+  const theirs = /\bthat (?:player|opponent) controls\b/i;
+  const effects = clauseOf(text.replace(theirs, 'an opponent controls'), context);
+  if (!effects) return null;
+  if (theirs.test(text)) {
+    context.lost = true; // "those creatures" would be several targets
+    return [{ op: 'forEachOpponent', effects }];
+  }
+  const [effect] = effects;
+  const makesOne =
+    effects.length === 1 &&
+    effect.op === 'token' &&
+    effect.who === 'you' &&
+    effect.amount.kind === 'number' &&
+    effect.amount.value === 1;
+  return makesOne ? [{ ...effect, amount: { kind: 'opponentCount' } }] : null;
+}
+
 /** Returns the clause's effects, or null if no rule understands it. */
 export function clauseOf(source: string, context: Context): Effect[] | null {
   const text = source
@@ -36,6 +58,9 @@ export function clauseOf(source: string, context: Context): Effect[] | null {
     .replace(/\.$/, '')
     .replace(/^then /i, '');
   if (!text || NOTHING_TO_DO.test(text)) return [];
+
+  const forEach = text.match(/^for each opponent, (.+)$/is)?.[1];
+  if (forEach) return readForEachOpponent(forEach, context);
 
   const subject = text.match(SUBJECT);
   if (subject) context.who = whoOf(subject[1]);

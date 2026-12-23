@@ -1,5 +1,5 @@
 // Clauses about players: drawing, life, discarding, sacrificing.
-import { readAmount } from '../amounts.ts';
+import { readAmount, readEach } from '../amounts.ts';
 import { parseFilter } from '../filters.ts';
 import { NUMBER, fixed, pattern, readNumber, toCount } from '../words.ts';
 import type { ClauseRule } from './rules.ts';
@@ -22,10 +22,8 @@ export const playerRules: ClauseRule[] = [
     asChoice({ op: 'draw', amount: readNumber(count), who }),
   ),
   action(/^draw a card for each (.+)$/i, ([, things], { asChoice, who }) => {
-    if (/^card discarded this way$/i.test(things))
-      return asChoice({ op: 'draw', amount: { kind: 'previous' }, who });
-    const filter = parseFilter(things);
-    return filter && asChoice({ op: 'draw', amount: { kind: 'count', filter }, who });
+    const amount = readEach(things);
+    return amount && asChoice({ op: 'draw', amount, who });
   }),
   action(/^draw cards equal to (.+)$/i, ([, number], { asChoice, who, context }) => {
     const amount = readAmount(number, context);
@@ -44,9 +42,8 @@ export const playerRules: ClauseRule[] = [
     ([, verb, count, things], { asChoice, who }) => {
       const op = verb.toLowerCase() as 'gain';
       if (!things) return asChoice({ op, amount: readNumber(count), who });
-      const filter = parseFilter(things);
-      if (!filter || count.toLowerCase() === 'x') return null;
-      return asChoice({ op, amount: { kind: 'count', filter, times: toCount(count) }, who });
+      const amount = count.toLowerCase() === 'x' ? null : readEach(things, toCount(count));
+      return amount && asChoice({ op, amount, who });
     },
   ),
   action(/^(gain|lose) life equal to (.+)$/i, ([, verb, number], { asChoice, who, context }) => {

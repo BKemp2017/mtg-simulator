@@ -49,10 +49,14 @@ export function lookAtTop(run: EffectRun, effect: EffectOf<'scry' | 'surveil'>):
 
 export function discardCards(run: EffectRun, effect: EffectOf<'discard'>): Outcome {
   const { game, item, player, reply } = run;
-  const count = Math.min(resolveAmount(run, effect.amount), player.hand.length);
+  const { filter } = effect;
+  const choices = filter
+    ? player.hand.filter((id) => matches(game, game.cards[id], filter, player.id))
+    : player.hand.slice();
+  const count = Math.min(resolveAmount(run, effect.amount), choices.length);
   if (!count) return;
-  if (effect.hand || count === player.hand.length) {
-    for (const id of player.hand.slice()) discard(game, player.id, id);
+  if (effect.hand || count === choices.length) {
+    for (const id of choices) discard(game, player.id, id);
   } else if (effect.random) {
     for (let i = 0; i < count; i++)
       discard(game, player.id, player.hand[Math.floor(random(game) * player.hand.length)]);
@@ -63,7 +67,7 @@ export function discardCards(run: EffectRun, effect: EffectOf<'discard'>): Outco
       title: `Discard ${count} card${count > 1 ? 's' : ''}`,
       text: item.text,
       source: item.card,
-      options: asTargets(player.hand),
+      options: asTargets(choices),
       min: count,
       max: count,
       intent: 'lose',

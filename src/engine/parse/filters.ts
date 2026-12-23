@@ -90,6 +90,7 @@ export function parseFilter(source: string): Filter | null {
     apply(filter, match);
     text = text.replace(phrase, ' ');
   }
+  text = text.replace(/\s+/g, ' ');
   if (MIXED_CHOICE.some((mixed) => mixed.test(text))) return null;
   // "artifact creature" means both. "artifact or creature" means either.
   const isChoice = /\b(or|and|and\/or)\b|,/.test(text);

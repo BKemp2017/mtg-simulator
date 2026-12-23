@@ -1,11 +1,12 @@
 // Clauses that make tokens.
-import type { Amount, TokenSpec } from '../../types.ts';
+import type { Amount, CopyChanges, Effect, TokenSpec } from '../../types.ts';
 import { readAmount } from '../amounts.ts';
 import { TOKEN_TEXT } from '../costs.ts';
 import { parseFilter } from '../filters.ts';
+import { parseSelector, remember } from '../targets.ts';
 import { COLORS_BY_NAME, NUMBER, capitalize, fixed, pattern, readKeywords, readNumber } from '../words.ts';
 import type { ClauseRule } from './rules.ts';
-import { action } from './rules.ts';
+import { action, whole } from './rules.ts';
 
 const artifactToken = (name: string): TokenSpec => ({
   name,
@@ -23,7 +24,49 @@ const colorsIn = (text: string) =>
 
 const splitWords = (text: string) => text.trim().split(/\s+/).filter(Boolean);
 
+const NOT_LEGENDARY =
+  /^(?:the token|the tokens|it|they)?(?:'s| is|'re| are)?(?:n't| not) legendary(?: if (?:equipped|that) creature is legendary)?$/i;
+
+/** Reads "it isn't legendary, it has haste, and it's an Illusion in addition to its other types". */
+function readChanges(text: string): CopyChanges | null {
+  const changes: CopyChanges = {};
+  for (const part of text.split(/,? and (?=it|the token|they|isn't)|, /)) {
+    const keywords = part.match(/^(?:it|the token|they) (?:has|have) (.+)$/i)?.[1];
+    const subtype = part.match(/^(?:it's|the token is) an? ([A-Z]\w+) in addition to its other types$/)?.[1];
+    if (NOT_LEGENDARY.test(part)) changes.notLegendary = true;
+    else if (keywords) {
+      const known = readKeywords(keywords);
+      if (!known) return null;
+      changes.keywords = known;
+    } else if (subtype) changes.subtypes = [subtype];
+    else return null;
+  }
+  return changes;
+}
+
 export const tokenRules: ClauseRule[] = [
+  // "Create a tapped and attacking token that's a copy of target creature, except it isn't legendary"
+  whole(
+    pattern`^(?:(for each card you've discarded this turn), )?(?:you (may )?)?create (${NUMBER}) (tapped )?(and attacking )?tokens? that(?:'s a copy| are copies) of (.+?)(?:, except (.+))?$`,
+    (match, { context }) => {
+      const [, perDiscard, optional, count, tapped, attacking, what, exceptions] = match;
+      const pointsBack = /\b(?:it|that|those|them)\b/i.test(what);
+      if (pointsBack && (context.lost || (context.it === 'self' && !/^it$/i.test(what)))) return null;
+      const changes = exceptions ? readChanges(exceptions) : {};
+      const of = remember(parseSelector(what, context), context);
+      if (!changes || !of || of.sel === 'all' || (perDiscard && !/^an?$/i.test(count))) return null;
+      const effect: Effect = {
+        op: 'copyToken',
+        of,
+        amount: perDiscard ? { kind: 'discarded' } : readNumber(count),
+        changes,
+        tapped: !!tapped,
+        attacking: !!attacking,
+        who: 'you',
+      };
+      return optional ? [{ op: 'may', effects: [effect], text: capitalize(match[0]) }] : [effect];
+    },
+  ),
   action(
     pattern`^create (${NUMBER}) (tapped )?(Treasure|Food|Clue|Blood|Map|Gold|Powerstone|Vibranium|Junk) tokens?$`,
     ([, count, tapped, kind], { asChoice, who }) => {

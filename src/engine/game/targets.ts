@@ -18,6 +18,7 @@ import { ask } from './prompts.ts';
 export function targetSpecOf(effect: Effect): TargetSpec | null {
   if ('to' in effect && effect.to && (effect.to as Selector).sel === 'target')
     return (effect.to as Extract<Selector, { sel: 'target' }>).spec;
+  if (effect.op === 'copyToken') return effect.of.sel === 'target' ? effect.of.spec : null;
   if (effect.op === 'returnFromGraveyard' || effect.op === 'counter') return effect.spec;
   const who =
     'who' in effect ? effect.who : effect.op === 'damage' && effect.to.sel === 'who' ? effect.to.who : null;
@@ -85,6 +86,7 @@ const HARM = new Set([
 
 export const isHarmful = (effect: Effect): boolean =>
   HARM.has(effect.op) ||
+  (effect.op === 'forEachOpponent' && effect.effects.some(isHarmful)) ||
   (effect.op === 'pump' &&
     (!!effect.negative?.[1] ||
       effect.keywords.includes('cantblock') ||

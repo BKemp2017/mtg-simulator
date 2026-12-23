@@ -1,9 +1,9 @@
 // The engine's heartbeat: keep the game moving until somebody has a decision to make.
-import { faceOf, permanents, sameTarget } from '../state.ts';
+import { faceOf, opponents, permanents, sameTarget } from '../state.ts';
 import type { Effect, Game, StackItem } from '../types.ts';
 import { endCombat } from './combat.ts';
 import { runEffect } from './effects.ts';
-import { insertEffects } from './effects/insert.ts';
+import { insertEffects, oncePerOpponent } from './effects/insert.ts';
 import type { EffectOf } from './effects/run.ts';
 import { say } from './log.ts';
 import { ask } from './prompts.ts';
@@ -102,6 +102,10 @@ function makeChoices(game: Game, item: StackItem): boolean {
     if (effect.op === 'modal') {
       if (!chooseMode(game, item, i, effect)) return false;
       i--; // the chosen mode's effects now sit here, and may need targets of their own
+    } else if (effect.op === 'forEachOpponent') {
+      const rivals = opponents(game, item.controller).map((player) => player.id);
+      insertEffects(item, i, oncePerOpponent(effect.effects, rivals));
+      i--;
     } else if (effect.op !== 'may' && !chooseTargets(game, item, i)) return false;
   }
   return true;

@@ -72,7 +72,10 @@ export function beginTurn(game: Game) {
   game.turn++;
   if (game.turn > 1) passTurn(game);
   const player = game.players[game.active];
-  for (const each of game.players) each.discarded = 0;
+  for (const each of game.players) {
+    each.discarded = each.drawn = 0;
+    each.castThisTurn = [];
+  }
   enterPhase(game, 'untap');
   player.landsPlayed = 0;
   player.extraLands = 0;
@@ -188,6 +191,7 @@ const PHASES: Record<Phase, (game: Game, player: Player) => boolean> = {
     if (game.stage === 0) {
       game.stage = 1;
       fireTriggers(game, 'end', { player: game.active });
+      sendTokensAway(game);
       return true;
     }
     return (
@@ -256,6 +260,17 @@ function hasPossibleBlock(game: Game, defender: number): boolean {
   return permanents(game).some(
     (card) => card.controller === defender && incoming.some((attacker) => canBlock(game, card, attacker)),
   );
+}
+
+/** "Exile it at the beginning of the next end step." */
+function sendTokensAway(game: Game) {
+  for (const card of permanents(game)) {
+    if (!card.atEnd) continue;
+    const itself = { sel: 'ref', ref: 'self' } as const;
+    const op = card.atEnd === 'exile' ? 'exile' : 'sacrificeIt';
+    const text = `${card.atEnd === 'exile' ? 'Exile' : 'Sacrifice'} the token.`;
+    game.triggers.push(stackItem(game, 'ability', card, [{ op, to: itself }], text));
+  }
 }
 
 const MAX_HAND_SIZE = 7;

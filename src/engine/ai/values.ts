@@ -1,4 +1,5 @@
 // Puts a number on cards, boards and effects. The scale is roughly "how much mana is this worth".
+import { costValue } from '../cards.ts';
 import { isHarmful } from '../game.ts';
 import {
   amountOf,
@@ -148,6 +149,20 @@ export function effectWorth(game: Game, effect: Effect, me: number, sourceId: nu
       const { power, toughness = 0, keywords } = effect.token;
       return amount * (power !== undefined ? power * 1.1 + toughness * 0.7 + keywords.length : 1.6);
     }
+    case 'copyToken': {
+      const { of } = effect;
+      const mine = permanents(game).filter((card) => card.controller === me);
+      const options =
+        of.sel === 'target'
+          ? mine.filter((card) => matches(game, card, of.spec.filter ?? {}, me, sourceId))
+          : [of.sel === 'ref' && of.ref === 'attached' ? game.cards[source.attached ?? -1] : source];
+      const best = Math.max(0, ...options.map((card) => (card ? cardValue(game, card) : 0)));
+      return amount * best * (effect.atEnd ? 0.4 : 1);
+    }
+    case 'forEachOpponent':
+      return totalWorth(game, effect.effects, me, sourceId, x) * rivals.length;
+    case 'pay':
+      return -costValue(effect.mana);
     case 'search':
       return effect.destination === 'battlefield' ? 4 : 4.5;
     case 'returnFromGraveyard':
@@ -173,7 +188,16 @@ export function effectWorth(game: Game, effect: Effect, me: number, sourceId: nu
       return 0;
     }
     case 'pump': {
-      if (isHarmful(effect)) return effect.to.sel === 'target' ? 2 : 3;
+      const { to } = effect;
+      if (effect.negative?.[1] && to.sel === 'all') {
+        const shrink = amountOf(game, effect.toughness, me, source, item);
+        const dies = (card: Card) =>
+          isType(card, 'Creature') &&
+          matches(game, card, to.filter, me, sourceId) &&
+          statsOf(game, card).toughness - card.damage <= shrink;
+        return sweepValue(game, me, dies);
+      }
+      if (isHarmful(effect)) return to.sel === 'target' ? 2 : 3;
       const beforeCombat = game.phase === 'main1' && game.active === me;
       const attackers = permanents(game).filter((card) => card.controller === me && canAttack(game, card));
       if (!beforeCombat || !attackers.length) return 0;

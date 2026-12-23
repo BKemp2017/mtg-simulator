@@ -2,7 +2,7 @@
 import type { Effect, Reference } from '../types.ts';
 import type { Context } from './amounts.ts';
 import { clauseOf } from './clauses.ts';
-import { capitalize } from './words.ts';
+import { capitalize, readKeywords } from './words.ts';
 
 const PRONOUN = /\b(?:it|its|them|they|those|that (?:creature|permanent|artifact|token|card|land)(?:'s)?)\b/i;
 const THAT_CARD = /\bthat (?:creature|permanent|artifact|land)\b/i;
@@ -31,11 +31,21 @@ const putDurationLast = (text: string) =>
 
 /** A pronoun that can't be tied to one card for certain makes the clause unknown. Asking beats guessing. */
 export function clause(source: string, context: Context): Effect[] | null {
-  const text = putDurationLast(nameHeAndShe(source));
+  const named = putDurationLast(nameHeAndShe(source));
+  const text = context.aboutSelf ? named.replace(/^it (?=gains|gets|can't)/i, '~ ') : named;
   if (isUnclear(text, context)) return null;
   const effects = clauseOf(text, context);
+  const last = effects?.at(-1);
+  context.aboutSelf =
+    !!last && 'to' in last && last.to.sel === 'ref' && last.to.ref === 'self' && context.it === 'cause';
   for (const effect of effects ?? []) {
-    if (effect.op === 'token' || effect.op === 'sacrifice' || effect.op === 'search') context.lost = true;
+    if (
+      effect.op === 'token' ||
+      effect.op === 'copyToken' ||
+      effect.op === 'sacrifice' ||
+      effect.op === 'search'
+    )
+      context.lost = true;
     else if ('to' in effect && effect.to?.sel === 'target') context.lost = false;
   }
   return effects;
@@ -43,14 +53,17 @@ export function clause(source: string, context: Context): Effect[] | null {
 
 /** Reads a sentence, splitting it at "then", "and" or a comma if it holds more than one clause. */
 function readSentence(text: string, context: Context): Effect[] | null {
-  const before = { lost: false, ...context };
+  const before = { lost: false, aboutSelf: false, ...context };
   const single = clause(text, context);
   if (single) return single;
   Object.assign(context, before);
   for (const joint of [/,? then /gi, /,? and /gi, /, /g]) {
     for (const match of text.matchAll(joint)) {
       const first = clause(text.slice(0, match.index), context);
-      const rest = first && readSentence(text.slice(match.index + match[0].length), context);
+      const after = text.slice(match.index + match[0].length);
+      // "Put a +1/+1 counter on it and a plan counter on ~"
+      const morePutting = /^put\b/i.test(text) && /^an? \S+ counter on\b/i.test(after);
+      const rest = first && readSentence(morePutting ? `put ${after}` : after, context);
       if (rest) return [...first, ...rest];
       Object.assign(context, before);
     }
@@ -88,6 +101,7 @@ export function parseEffects(text: string, trigger = false, it: Reference = 'sel
     .filter(Boolean);
   for (const [i, sentence] of sentences.entries()) {
     context.who = 'you';
+    if (addToCopy(effects, sentence)) continue;
     const ifYouDo = sentence.match(/^(?:If|When) you do, (.+)$/i)?.[1];
     const choice = effects.at(-1);
     if (ifYouDo && choice?.op === 'may') {
@@ -111,7 +125,29 @@ export function parseEffects(text: string, trigger = false, it: Reference = 'sel
     effects.push({ op: 'manual', text: sentence });
     ready = false;
   }
+  // Paying without knowing what for is no use to anyone.
+  if (effects.some((effect) => effect.op === 'may' && effect.effects.every(({ op }) => op === 'pay')))
+    return { effects: [{ op: 'manual', text }], ready: false };
   return { effects, ready };
+}
+
+const THE_TOKENS = '(?:it|that token|the token|them|those tokens|the tokens|they)';
+const GAINS = new RegExp(`^${THE_TOKENS} gains? ([a-z, ]+?)\\.?$`, 'i');
+const ENTERS_ATTACKING = new RegExp(`^${THE_TOKENS} enters? tapped and attacking\\.?$`, 'i');
+const LEAVES = new RegExp(`^(exile|sacrifice) ${THE_TOKENS} at the beginning of the next end step\\.?$`, 'i');
+
+/** Sentences after "create a token that's a copy…" that say more about the token. */
+function addToCopy(effects: Effect[], sentence: string): boolean {
+  const last = effects.at(-1);
+  const copy = last?.op === 'may' ? last.effects.at(-1) : last;
+  if (copy?.op !== 'copyToken') return false;
+  const keywords = readKeywords(sentence.match(GAINS)?.[1] ?? '');
+  const leaves = sentence.match(LEAVES)?.[1].toLowerCase();
+  if (keywords) copy.changes.keywords = [...(copy.changes.keywords ?? []), ...keywords];
+  else if (ENTERS_ATTACKING.test(sentence)) copy.tapped = copy.attacking = true;
+  else if (leaves) copy.atEnd = leaves as 'exile';
+  else return false;
+  return true;
 }
 
 /** These say when something can be used. script.ts deals with them. */

@@ -18,6 +18,8 @@ interface Event {
   it?: Reference;
   /** "enters or attacks" is really two triggers. */
   alsoOn?: TriggerOn;
+  /** "Your second card each turn" */
+  nth?: number;
 }
 
 const PHASES: [RegExp, TriggerOn, 'you' | 'opponent' | 'any'][] = [
@@ -50,6 +52,8 @@ const whoseTurn = (text: string) => {
   return /opp/i.test(text) ? 'opponent' : 'any';
 };
 const VERBS: Record<string, TriggerOn> = { enters: 'enters', dies: 'dies', attacks: 'attacks' };
+
+const ORDER: Record<string, number> = { first: 1, second: 2, third: 3 };
 
 /** Tried in order. Each one describes the words between "Whenever" and the first comma. */
 const EVENTS: [RegExp, (match: RegExpMatchArray) => Event | null][] = [
@@ -93,6 +97,14 @@ const EVENTS: [RegExp, (match: RegExpMatchArray) => Event | null][] = [
     /^(an? [^,]+?) deals combat damage to (?:a player|an opponent|one of your opponents)(?=,)/i,
     ([, who]) => eventFor('damagesPlayer', who, { combatOnly: true }),
   ],
+  [
+    /^(one or more [^,]+?) deal combat damage to (?:a player|an opponent)(?=,)/i,
+    ({ 1: who, input = '' }) =>
+      // Several creatures may have hit, so "them" and "that much" can't be tied to one.
+      /\b(?:them|they|those|that many|that much|that damage)\b/i.test(input)
+        ? null
+        : eventFor('damagesPlayer', who, { combatOnly: true }),
+  ],
   [/^(an? [^,]+?) connives(?=,)/i, ([, who]) => eventFor('connives', who)],
   [/^you attack(?: with one or more creatures)?(?=,)/i, () => ({ on: 'youAttack' })],
   [
@@ -102,6 +114,22 @@ const EVENTS: [RegExp, (match: RegExpMatchArray) => Event | null][] = [
       const subject = description ? subjectFilter(description) : {};
       return subject && { on: 'cast', subject, turn: whoseTurn(who), it: 'cause' };
     },
+  ],
+  [
+    /^(you|an opponent|a player) casts? (?:your|their) (first|second|third) (.*?)spell each turn(?=,)/i,
+    ([, who, which, what]) => {
+      const subject = what.trim() ? parseFilter(what.trim()) : {};
+      return subject && { on: 'cast', subject, turn: whoseTurn(who), it: 'cause', nth: ORDER[which] };
+    },
+  ],
+  [
+    /^(you|an opponent|a player) draws? (?:your|their) (second|third) card each turn(?=,)/i,
+    ([, who, which]) => ({ on: 'draws', turn: whoseTurn(who), nth: ORDER[which] }),
+  ],
+  [/^you cycle (?:~|this card)(?=,)/i, () => ({ on: 'cycled', subject: 'self' })],
+  [
+    /^you cycle or discard (a|another) card(?=,)/i,
+    ([, which]) => ({ on: 'discards', turn: 'you', subject: which === 'another' ? { other: true } : {} }),
   ],
   [/^you gain life(?=,)/i, () => ({ on: 'gainLife', turn: 'you' })],
   [/^(you|an opponent) draws? a card(?=,)/i, ([, who]) => ({ on: 'draws', turn: whoseTurn(who) })],
@@ -156,6 +184,10 @@ export function parseTriggers(line: string): Trigger[] | null {
   const { event, length } = found;
   let body = rest.slice(length).replace(/^,\s*/, '');
 
+  // These work from the graveyard, where the engine doesn't look for triggers.
+  const diedItself = event.on === 'dies' && event.subject === 'self';
+  if (/\breturn (?:this card|~) from your graveyard\b/i.test(body) && !diedItself) return null;
+
   // "if you control two or more Goblins, ..."
   let condition: Trigger['condition'];
   const counted = body.match(COUNT_CONDITION);
@@ -186,6 +218,7 @@ export function parseTriggers(line: string): Trigger[] | null {
     combatOnly: !!event.combatOnly,
     ...(event.attacksYou && { attacksYou: true }),
     ...(oncePerTurn && { oncePerTurn }),
+    ...(event.nth && { nth: event.nth }),
     ready,
     batch: /^(?:(?:you|an opponent) discards? )?one or more/i.test(rest),
   };

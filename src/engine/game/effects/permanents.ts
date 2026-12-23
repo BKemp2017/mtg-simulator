@@ -1,11 +1,11 @@
 // Effects on things that are already on the battlefield, and the making of tokens.
-import { hasKeyword, livingPlayers, nameOf, permanents, statsOf } from '../../state.ts';
-import type { StackItem } from '../../types.ts';
+import { faceOf, hasKeyword, livingPlayers, nameOf, permanents, statsOf } from '../../state.ts';
+import type { Card, Reference, Selector, StackItem, Target } from '../../types.ts';
 import { damage } from '../damage.ts';
 import { say } from '../log.ts';
 import { playersFor, refTargets } from '../targets.ts';
 import { fireTriggers } from '../triggers.ts';
-import { createToken, leaveZone, move, putInGraveyard } from '../zones.ts';
+import { createCopy, createToken, leaveZone, move, putInGraveyard } from '../zones.ts';
 import type { EffectOf, EffectRun } from './run.ts';
 import { affectedCards, plural, resolveAmount } from './run.ts';
 
@@ -62,6 +62,7 @@ export function destroy(run: EffectRun, effect: EffectOf<'destroy'>) {
       say(game, card.controller, `A shield counter saves ${nameOf(game, card.id)}.`, card.id);
     } else doomed.push(card.id);
   }
+  run.item.previousAmount = doomed.length;
   putInGraveyard(game, doomed, 'is destroyed');
 }
 
@@ -149,6 +150,49 @@ export function makeTokens(run: EffectRun, effect: EffectOf<'token'>) {
   const { name, power, toughness } = effect.token;
   const size = power !== undefined ? `${power}/${toughness} ` : '';
   say(game, player.id, `creates ${count} ${size}${name} token${count > 1 ? 's' : ''}.`);
+}
+
+/** What to copy. A card that already left is copied as it last was. */
+function cardsToCopy({ game, item, targets, source }: EffectRun, of: Selector): Card[] {
+  if (of.sel === 'target') return (targets ?? []).map((target) => game.cards[target.id]);
+  if (of.sel === 'all') return [];
+  const ids: Record<Reference, number | null | undefined> = {
+    self: source.id,
+    attached: source.attached,
+    cause: item.cause?.card,
+    first: item.firstTargets[0]?.id,
+    target: item.lastTargets[0]?.id,
+  };
+  const card = game.cards[ids[of.ref] ?? -1];
+  return card ? [card] : [];
+}
+
+/** Who a token that enters attacking goes after: the same player as the card that made it. */
+function sameAttack({ game, item, source }: EffectRun): Target | null {
+  const target = source.attacking ?? item.cause?.def;
+  const stillFighting = ['attackers', 'blockers', 'tricks', 'damage'].includes(game.phase);
+  if (!target || !stillFighting || game.active !== item.controller) return null;
+  if (target.kind === 'player') return game.players[target.id].lost ? null : target;
+  return game.cards[target.id].zone === 'battlefield' ? target : null;
+}
+
+export function copyToken(run: EffectRun, effect: EffectOf<'copyToken'>) {
+  const { game, player } = run;
+  const count = Math.min(resolveAmount(run, effect.amount), 60);
+  const attacking = effect.attacking ? sameAttack(run) : null;
+  for (const original of cardsToCopy(run, effect.of)) {
+    const { name, types } = faceOf(original);
+    if (!count || types.includes('Instant') || types.includes('Sorcery')) continue;
+    for (let i = 0; i < count; i++) {
+      const token = createCopy(game, player.id, original, effect.changes, {
+        tapped: effect.tapped,
+        attacking,
+      });
+      token.atEnd = effect.atEnd;
+    }
+    const what = `${count === 1 ? 'a token copy' : `${count} token copies`} of ${name}`;
+    say(game, player.id, `creates ${what}${attacking ? ', tapped and attacking' : ''}.`, original.id);
+  }
 }
 
 function fighterOf(item: StackItem, run: EffectRun, fighter: EffectOf<'fight'>['fighter']) {

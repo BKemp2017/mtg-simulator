@@ -17,7 +17,7 @@ import {
 import type { Card, Cost, Effect, Game, StackItem } from '../types.ts';
 import { ask } from './prompts.ts';
 import { asTargets } from './targets.ts';
-import { fireTriggers } from './triggers.ts';
+import { fireOwnTriggers, fireTriggers } from './triggers.ts';
 import { countDiscard, discard, move, putInGraveyard } from './zones.ts';
 
 /** Taps lands and spends mana. Returns false, and changes nothing, if the cost can't be paid. */
@@ -108,13 +108,17 @@ export function tapMana(game: Game, id: number, abilityIndex: number, color: str
   }
 }
 
+const lifeIn = (cost: Cost, x: number) => (cost.life === 'X' ? x : (cost.life ?? 0));
+
 /** Can everything except the mana be paid? */
-export function canPayExtras(game: Game, playerId: number, cost: Cost, self: Card): boolean {
+export function canPayExtras(game: Game, playerId: number, cost: Cost, self: Card, x = 0): boolean {
   const player = game.players[playerId];
   if (cost.tap && !canTap(game, self)) return false;
-  if (cost.life && player.life <= cost.life) return false;
-  if (cost.discard && cost.discard > 0 && player.hand.filter((id) => id !== self.id).length < cost.discard)
-    return false;
+  if (cost.life && player.life <= lifeIn(cost, x)) return false;
+  const { discard: count = 0, discardFilter } = cost;
+  const canDiscard = (id: number) =>
+    id !== self.id && (!discardFilter || matches(game, game.cards[id], discardFilter, playerId));
+  if (count > 0 && player.hand.filter(canDiscard).length < count) return false;
   if (
     cost.sacrifice &&
     countMatching(game, { ...cost.sacrifice, controller: 'you' }, playerId, self.id) <
@@ -129,7 +133,7 @@ export function canPayExtras(game: Game, playerId: number, cost: Cost, self: Car
 /** Pays everything except the mana. */
 export function payExtras(game: Game, playerId: number, cost: Cost, self: Card, item: StackItem) {
   if (cost.tap) self.tapped = true;
-  if (cost.life) game.players[playerId].life -= cost.life;
+  if (cost.life) game.players[playerId].life -= lifeIn(cost, item.x);
   if (cost.loyalty !== undefined) self.counters.loyalty = (self.counters.loyalty ?? 0) + cost.loyalty;
   // Sacrifices and discards made as costs are asked for first, as extra steps before targets.
   const steps: Effect[] = [];
@@ -141,7 +145,12 @@ export function payExtras(game: Game, playerId: number, cost: Cost, self: Card, 
       filter: cost.sacrifice,
     });
   if (cost.discard && cost.discard > 0)
-    steps.push({ op: 'discard', amount: { kind: 'number', value: cost.discard }, who: 'you' });
+    steps.push({
+      op: 'discard',
+      amount: { kind: 'number', value: cost.discard },
+      who: 'you',
+      filter: cost.discardFilter,
+    });
   if (steps.length) {
     item.effects.unshift(...steps);
     item.targets.unshift(...steps.map(() => null));
@@ -153,6 +162,7 @@ export function payExtras(game: Game, playerId: number, cost: Cost, self: Card, 
   if (cost.discard === -1) {
     move(game, self.id, 'graveyard');
     countDiscard(game, playerId);
+    fireOwnTriggers(game, 'cycled', self, { player: playerId, card: self });
     fireTriggers(game, 'discards', { player: playerId, card: self });
   }
   game.version++;

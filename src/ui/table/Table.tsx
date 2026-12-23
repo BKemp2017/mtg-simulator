@@ -265,6 +265,7 @@ export function Table({ setup, saved, onTitle, onExit, onAgain }: TableProps) {
           <XPicker
             name={nameOf(game, xChoice.card)}
             most={xChoice.most}
+            inLife={xChoice.inLife}
             choose={(x) => act(xChoice.finish(x))}
             close={() => setXChoice(null)}
           />

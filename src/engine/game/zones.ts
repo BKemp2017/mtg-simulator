@@ -1,5 +1,5 @@
 // Moving cards between the library, hand, battlefield, graveyard and the rest.
-import { defineToken, getDef } from '../cards.ts';
+import { defineCopy, defineToken, getDef } from '../cards.ts';
 import {
   amountOf,
   countMatching,
@@ -11,7 +11,7 @@ import {
   opponents,
   permanents,
 } from '../state.ts';
-import type { Card, Game, Player, Target, TokenSpec, Zone } from '../types.ts';
+import type { Card, CopyChanges, Filter, Game, Player, Target, TokenSpec, Zone } from '../types.ts';
 import { listNames, say } from './log.ts';
 import { fireTriggers } from './triggers.ts';
 
@@ -44,6 +44,7 @@ const freshState = () => ({
   triggered: undefined,
   spentAbilities: undefined,
   skipUntap: false,
+  atEnd: undefined,
   crewed: false,
   askCommandZone: false,
   shockLife: 0,
@@ -145,12 +146,26 @@ function enterBattlefield(game: Game, card: Card, options: MoveOptions) {
   fireTriggers(game, 'enters', { card });
 }
 
+/** Showing a card costs nothing, so the game does it whenever you hold one. */
+export const cardToReveal = (game: Game, playerId: number, filter: Filter, except?: number) =>
+  game.players[playerId].hand.find((id) => id !== except && matches(game, game.cards[id], filter, playerId));
+
 /** "Enters tapped", and "enters tapped unless you control two or more other lands". */
 function entersTapped(game: Game, card: Card): boolean {
   const { tapped, unless } = faceOf(card).script.enters;
   if (!tapped) return false;
   if (!unless) return true;
   if (unless === 'twoOpponents') return opponents(game, card.controller).length < 2;
+  if ('reveal' in unless) {
+    const shown = cardToReveal(game, card.controller, unless.reveal, card.id);
+    if (shown === undefined) return true;
+    say(
+      game,
+      card.controller,
+      `reveals ${nameOf(game, shown)}, so ${nameOf(game, card.id)} enters untapped.`,
+    );
+    return false;
+  }
   const itself = matches(game, card, unless.count, card.controller) ? 1 : 0;
   const others = countMatching(game, unless.count, card.controller) - itself;
   const enough = unless.min === undefined || others >= unless.min;
@@ -193,6 +208,22 @@ export function createToken(
   return card;
 }
 
+/** 707.2: a copy has what's printed on the card. Counters, damage and Equipment stay behind. */
+export function createCopy(
+  game: Game,
+  playerId: number,
+  original: Card,
+  changes: CopyChanges = {},
+  { tapped = false, attacking = null }: { tapped?: boolean; attacking?: Target | null } = {},
+) {
+  const card = createCard(game, defineCopy(original.def, changes).id, playerId, 'gone');
+  card.token = true;
+  card.zone = 'stack';
+  move(game, card.id, 'battlefield', { controller: playerId, face: original.face, tapped });
+  if (attacking) card.attacking = attacking;
+  return card;
+}
+
 export function drawCards(game: Game, playerId: number, count: number) {
   const player = game.players[playerId];
   let drawn = 0;
@@ -204,6 +235,7 @@ export function drawCards(game: Game, playerId: number, count: number) {
     }
     player.hand.push(id);
     drawn++;
+    player.drawn = (player.drawn ?? 0) + 1;
     fireTriggers(game, 'draws', { player: playerId });
   }
   game.version++;

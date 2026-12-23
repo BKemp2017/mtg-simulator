@@ -1,11 +1,13 @@
 // "You may", and the parts of a card the game can't read.
-import { matches } from '../../state.ts';
+import { planMana } from '../../mana.ts';
+import { matches, opponents } from '../../state.ts';
 import type { Effect } from '../../types.ts';
+import { payMana } from '../costs.ts';
 import { say } from '../log.ts';
 import { ask } from '../prompts.ts';
 import { hasTargets, isHarmful } from '../targets.ts';
 import type { EffectOf, EffectRun, Outcome } from './run.ts';
-import { insertEffects } from './insert.ts';
+import { insertEffects, oncePerOpponent } from './insert.ts';
 
 /** "You may sacrifice a creature. If you do…" is only worth asking if there's a creature to sacrifice. */
 function canPayFor(run: EffectRun, effects: Effect[]): boolean {
@@ -14,6 +16,7 @@ function canPayFor(run: EffectRun, effects: Effect[]): boolean {
   if (cost?.op === 'sacrifice' && cost.who === 'you')
     return player.battlefield.some((id) => matches(game, game.cards[id], cost.filter, player.id, item.card));
   if (cost?.op === 'discard' && cost.who === 'you') return player.hand.length > 0;
+  if (cost?.op === 'pay') return !!planMana(game, player.id, cost.mana);
   return true;
 }
 
@@ -49,6 +52,20 @@ export function youMay(run: EffectRun, effect: EffectOf<'may'>): Outcome {
   }
   if (reply.yes && effect.oncePerTurn) source.triggered = [...(source.triggered ?? []), effect.text];
   if (reply.yes) insertEffects(item, run.index, [{ op: 'noop' }, ...effect.effects]);
+}
+
+/** Inside a "you may", the targets are only chosen once you've said yes. */
+export function forEachOpponent(run: EffectRun, effect: EffectOf<'forEachOpponent'>) {
+  const rivals = opponents(run.game, run.item.controller).map((player) => player.id);
+  insertEffects(run.item, run.index, [{ op: 'noop' }, ...oncePerOpponent(effect.effects, rivals)]);
+}
+
+/** "You may pay {1}. If you do, …" */
+export function pay(run: EffectRun, effect: EffectOf<'pay'>) {
+  const { game, item, index } = run;
+  const cost = effect.mana.map((symbol) => `{${symbol}}`).join('');
+  if (payMana(game, item.controller, effect.mana)) say(game, item.controller, `pays ${cost}.`, item.card);
+  else item.effects.length = item.targets.length = index + 1; // not paid, so nothing else happens
 }
 
 export function doByHand(run: EffectRun, effect: EffectOf<'manual'>): Outcome {

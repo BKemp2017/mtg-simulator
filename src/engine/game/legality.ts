@@ -69,7 +69,10 @@ export function canCast(game: Game, playerId: number, id: number, face = 0, x = 
           .join('') || '{0}'
       }.`,
     );
-  if (cardFace.script.additionalCost && !canPayExtras(game, playerId, cardFace.script.additionalCost, card))
+  if (
+    cardFace.script.additionalCost &&
+    !canPayExtras(game, playerId, cardFace.script.additionalCost, card, x)
+  )
     return refuse("You can't pay its extra cost.");
   if (cardFace.script.enchant && !legalTargets(game, cardFace.script.enchant, playerId, id).length)
     return refuse("There's nothing it can enchant.");
@@ -95,6 +98,8 @@ export function canActivate(game: Game, playerId: number, id: number, i: number,
   if (!hasTiming(game, playerId)) return refuse('Finish the current step first.');
   if (ability.sorcerySpeed && !sorceryTime(game, playerId))
     return refuse('That ability works only in your main phase.');
+  if (ability.yourTurnOnly && game.active !== playerId)
+    return refuse('That works only during your own turn.');
   if (ability.onceEver && card.spentAbilities?.includes(i)) return refuse('This can only be used once.');
   if (
     ability.oncePerTurn &&
@@ -103,7 +108,7 @@ export function canActivate(game: Game, playerId: number, id: number, i: number,
       : card.usedAbilities.includes(i))
   )
     return refuse('Already used this turn.');
-  if (!canPayExtras(game, playerId, ability.cost, card))
+  if (!canPayExtras(game, playerId, ability.cost, card, x))
     return refuse(
       ability.cost.tap && card.summoningSick && isType(card, 'Creature')
         ? 'It just arrived. Creatures need a turn before using {T} abilities.'
