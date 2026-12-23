@@ -174,6 +174,13 @@ export function effectWorth(game: Game, effect: Effect, me: number, sourceId: nu
       return countMatching(game, effect.filter, me, sourceId) >= effect.min
         ? totalWorth(game, effect.effects, me, sourceId, x)
         : 0;
+    case 'exileUntilNonland':
+    case 'tickSuspend':
+      return 0;
+    case 'suspend':
+      return effect.self ? manaValueOf(source) * 0.8 : 3;
+    case 'noBlocks':
+      return 2;
     case 'goad':
       return 1.5 * rivals.length;
     case 'watch':

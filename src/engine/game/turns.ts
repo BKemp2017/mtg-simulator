@@ -83,8 +83,10 @@ export function beginTurn(game: Game) {
   enterPhase(game, 'untap');
   // "Until your next turn" ends now.
   game.watching = game.watching?.filter((watch) => watch.player !== player.id);
-  for (const card of permanents(game))
+  for (const card of permanents(game)) {
     if (card.goadedBy?.includes(player.id)) card.goadedBy = card.goadedBy.filter((id) => id !== player.id);
+    if (card.noBlocks?.includes(player.id)) card.noBlocks = card.noBlocks.filter((id) => id !== player.id);
+  }
   player.landsPlayed = 0;
   player.extraLands = 0;
   game.attacked = false;
@@ -141,12 +143,19 @@ const goTo = (game: Game, phase: Phase) => {
   return true;
 };
 
+const SUSPEND = 'Suspend: remove a time counter. After the last one, you may cast it for free.';
+
 /** What each phase does by itself. Phases run in this order. */
 const PHASES: Record<Phase, (game: Game, player: Player) => boolean> = {
   setup,
   untap(game) {
     enterPhase(game, 'upkeep');
     fireTriggers(game, 'upkeep', { player: game.active });
+    for (const id of game.players[game.active].exile) {
+      const card = game.cards[id];
+      if (!card.suspended || !(card.counters.time > 0)) continue;
+      game.triggers.push(stackItem(game, 'ability', card, [{ op: 'tickSuspend' }], SUSPEND));
+    }
     return true;
   },
   upkeep(game, player) {

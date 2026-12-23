@@ -3,7 +3,7 @@ import type { Effect, Reference, TargetSpec } from '../types.ts';
 import type { Context } from './amounts.ts';
 import { clauseOf } from './clauses.ts';
 import { parseFilter } from './filters.ts';
-import { addToCastNow, addToExile } from './exile.ts';
+import { addToCastNow, addToExile, isAboutSuspend, readSuspendTarget } from './exile.ts';
 import { NUMBER, capitalize, pattern, readKeywords, toCount } from './words.ts';
 
 const PRONOUN = /\b(?:it|its|them|they|those|that (?:creature|permanent|artifact|token|card|land)(?:'s)?)\b/i;
@@ -116,7 +116,12 @@ export function parseEffects(text: string, trigger = false, it: Reference = 'sel
     .filter(Boolean);
   for (const [i, sentence] of sentences.entries()) {
     context.who = 'you';
-    if (addToCopy(effects, sentence) || addToExile(effects, sentence) || addToCastNow(effects, sentence))
+    if (
+      addToCopy(effects, sentence) ||
+      addToExile(effects, sentence) ||
+      addToCastNow(effects, sentence) ||
+      isAboutSuspend(effects, sentence)
+    )
       continue;
     const ifYouDo = sentence.match(/^(?:If|When) you do, (.+)$/i)?.[1];
     const choice = effects.at(-1);
@@ -219,6 +224,8 @@ function readOptional(sentence: string, context: Context): Effect[] | null {
         text: 'Exert it? It hits harder now but stays tapped on your next untap step.',
       },
     ];
+  const suspended = readSuspendTarget(sentence);
+  if (suspended) return [suspended];
   const castTarget = sentence.match(CAST_FROM_GRAVEYARD);
   const what = castTarget && parseFilter(castTarget[1]);
   if (castTarget && what) {

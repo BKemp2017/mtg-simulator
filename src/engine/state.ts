@@ -328,7 +328,7 @@ export function canAttack(game: Game, card: Card): boolean {
 const BASIC_LANDS = ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'];
 
 export function canBlock(game: Game, blocker: Card, attacker: Card): boolean {
-  if (!isType(blocker, 'Creature') || blocker.tapped) return false;
+  if (!isType(blocker, 'Creature') || blocker.tapped || blocker.noBlocks?.length) return false;
   const { keywords: mine } = statsOf(game, blocker);
   const { keywords: theirs, protection } = statsOf(game, attacker);
   if (mine.has('cantblock') || mine.has('pacified') || theirs.has('unblockable')) return false;

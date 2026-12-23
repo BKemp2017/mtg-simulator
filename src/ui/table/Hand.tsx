@@ -8,7 +8,8 @@ import { classes, useCardEvents, useTable } from './TableContext.ts';
 
 export function Hand({ player }: { player: Player }) {
   const { game, phone } = useTable();
-  const elsewhere = player.lost ? [] : usableElsewhere(game, player.id);
+  const waiting = player.exile.filter((id) => game.cards[id].suspended);
+  const elsewhere = player.lost ? [] : [...new Set([...usableElsewhere(game, player.id), ...waiting])];
   // There's no room for the command zone on a phone, so your commander sits next to your hand.
   const commanders = phone && !player.lost ? player.command : [];
   return (
@@ -47,7 +48,8 @@ function CommanderInHand({ id, tax }: { id: number; tax: number }) {
 function CardElsewhere({ id }: { id: number }) {
   const { game, highlighted, isOutlined } = useTable();
   const events = useCardEvents()(id);
-  const where = game.cards[id].zone === 'exile' ? 'Exile' : 'Graveyard';
+  const { zone, suspended, counters } = game.cards[id];
+  const where = suspended ? `Time ${counters.time}` : zone === 'exile' ? 'Exile' : 'Graveyard';
   return (
     <button
       data-ids={`c${id}`}

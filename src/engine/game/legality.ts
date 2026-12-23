@@ -59,6 +59,8 @@ export function canCast(game: Game, playerId: number, id: number, face = 0, x = 
   if (!cardFace || cardFace.types.includes('Land')) return refuse('Lands are played, not cast.');
   if (!wayToPlay(game, playerId, card, face))
     return refuse(cantFromHere(card) ?? "You can't cast that from there.");
+  if (cardFace.script.suspend && !cardFace.costText && card.zone === 'hand')
+    return refuse('It has no mana cost, so you can only suspend it.');
   if (!hasTiming(game, playerId))
     return refuse(
       game.active === playerId

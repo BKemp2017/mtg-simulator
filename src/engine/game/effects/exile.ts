@@ -140,9 +140,60 @@ export function castNow(run: EffectRun, effect: EffectOf<'castNow'>): Outcome {
   const [picked] = reply.targets ?? [];
   if (!picked) return;
   const card = game.cards[picked.id];
-  castSpell(game, me, card, { cost: costOf(card), exileAfter: effect.exileAfter });
+  castSpell(game, me, card, { cost: costOf(card), exileAfter: effect.exileAfter, haste: effect.haste });
   const again = effect.spec ? [] : [{ ...effect, most: effect.most - 1 }];
   insertEffects(item, index, [{ op: 'noop' }, ...(effect.after ?? []), ...again]);
+}
+
+export function exileUntilNonland(run: EffectRun, effect: EffectOf<'exileUntilNonland'>) {
+  const { game, item, player } = run;
+  const ids: number[] = [];
+  while (player.library.length) {
+    const id = player.library.at(-1)!;
+    exileCard(run, id);
+    ids.push(id);
+    if (!isType(game.cards[id], 'Land')) break;
+  }
+  if (!ids.length) return;
+  if (!effect.all) item.exiled = ids.slice(-1).filter((id) => !isType(game.cards[id], 'Land'));
+  const names = ids.map((id) => nameOf(game, id)).join(', ');
+  say(game, player.id, `exiles ${names} from the top of their library.`, ids.at(-1));
+}
+
+/** 702.62: exile it with time counters. It ticks down on its owner's turns. */
+export function suspend(run: EffectRun, effect: EffectOf<'suspend'>) {
+  const { game, item, source } = run;
+  const chosen = effect.spec ? run.targets?.[0]?.id : effect.self ? source.id : item.exiled?.at(-1);
+  const card = game.cards[chosen ?? -1];
+  if (!card) return;
+  if (card.zone !== 'exile') move(game, card.id, 'exile');
+  if (card.zone !== 'exile') return; // a token, or a commander on its way to the command zone
+  card.suspended = true;
+  card.counters.time = (card.counters.time ?? 0) + effect.amount;
+  say(
+    game,
+    card.owner,
+    `${nameOf(game, card.id)} is suspended with ${plural(effect.amount, 'time counter')}.`,
+    card.id,
+    'One comes off at the start of each of its owner’s turns. After the last one, they may cast it for free.',
+  );
+}
+
+export function tickSuspend(run: EffectRun) {
+  const { game, item, index, source, name } = run;
+  if (source.zone !== 'exile' || !(source.counters.time > 0)) return;
+  source.counters.time--;
+  const { time } = source.counters;
+  say(
+    game,
+    source.owner,
+    `${name} has ${time ? plural(time, 'time counter') : 'no time counters'} left.`,
+    source.id,
+  );
+  if (time) return;
+  source.suspended = undefined;
+  item.exiled = [source.id];
+  insertEffects(item, index, [{ op: 'noop' }, { op: 'castNow', most: 1, free: true, haste: true }]);
 }
 
 /** "Return this card from your graveyard to the battlefield." */

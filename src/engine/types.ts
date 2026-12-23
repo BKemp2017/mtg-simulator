@@ -1,6 +1,7 @@
 // Shared shapes for the whole engine. Everything in Game is plain data, so a game can be
 // cloned (undo, hint simulations) or posted to a worker.
 
+import type { Answer, Prompt } from './promptTypes.ts';
 import type { CopyChanges, RawCard } from './rawCard.ts';
 
 export type Color = 'W' | 'U' | 'B' | 'R' | 'G';
@@ -150,6 +151,12 @@ export type Effect =
   | { op: 'pay'; mana: string[] }
   | { op: 'exileTop'; amount: Amount; who: Who; faceDown?: boolean }
   | { op: 'searchToExile'; who: Who }
+  /** `all`: later text is about the lands too, not only the nonland card. */
+  | { op: 'exileUntilNonland'; all?: boolean }
+  /** Exile it with time counters: a target, this card itself, or the card exiled just before. */
+  | { op: 'suspend'; amount: number; spec?: TargetSpec; self?: boolean }
+  | { op: 'tickSuspend' }
+  | { op: 'noBlocks'; to: Selector }
   /** exileCause: the card that set this off. handAtEnd and restToHand: the cards exiled just before. */
   | { op: 'exileCause' | 'handAtEnd' | 'restToHand' }
   | {
@@ -166,6 +173,7 @@ export type Effect =
       most: number;
       free?: boolean;
       exileAfter?: boolean;
+      haste?: boolean;
       /** "If you cast a spell this way, …" */
       after?: Effect[];
     }
@@ -313,6 +321,7 @@ export interface Script {
   /** What it costs from the graveyard. Lands with mayhem have an empty cost. */
   mayhem?: string[];
   flashback?: string[];
+  suspend?: boolean;
   enters: {
     tapped?: boolean;
     unless?: { count: Filter; min?: number; max?: number } | 'twoOpponents' | { reveal: Filter };
@@ -406,6 +415,10 @@ export interface Card {
     anyMana?: boolean;
   };
   faceDown?: boolean;
+  /** In exile: it loses a time counter each turn, and is cast for free after the last one. */
+  suspended?: boolean;
+  /** Players until whose next turn it can't block. */
+  noBlocks?: number[];
   /** The creature type chosen for it, and whether that still has to be asked. */
   chosenType?: string;
   askType?: boolean;
@@ -480,6 +493,8 @@ export interface StackItem {
   lastKnown: LastKnown | null;
   /** Cards this has exiled, for "you may play those cards". */
   exiled?: number[];
+  /** A spell that was suspended: if it's a creature, it can attack right away. */
+  haste?: boolean;
   cause?: { card?: number; player?: number; lastKnown?: LastKnown; def?: Target };
 }
 export interface LastKnown {
@@ -490,31 +505,7 @@ export interface LastKnown {
   manaValue: number;
 }
 
-export interface Answer {
-  targets?: Target[];
-  yes?: boolean;
-  mode?: number;
-  n?: number;
-}
-export type PromptKind =
-  'mulligan' | 'bottom' | 'target' | 'cards' | 'yesno' | 'mode' | 'scry' | 'manual' | 'respond';
-export interface Prompt {
-  id: number;
-  player: number;
-  kind: PromptKind;
-  title: string;
-  text?: string;
-  source?: number;
-  options?: Target[];
-  min: number;
-  max: number;
-  modes?: string[];
-  intent?: 'harm' | 'help' | 'keep' | 'lose';
-  op?: string;
-  optional?: boolean;
-  surveil?: boolean;
-  amount?: number;
-}
+export type { Answer, Prompt, PromptKind } from './promptTypes.ts';
 
 export type Phase =
   | 'setup'

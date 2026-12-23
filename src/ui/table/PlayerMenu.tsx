@@ -38,6 +38,9 @@ export function PlayerMenu({ player: id, x, y }: { player: number; x: number; y:
       <ByHand change="mill" player={id} amount={1}>
         Mill a card
       </ByHand>
+      <ByHand change="exileTop" player={id}>
+        Exile the top card
+      </ByHand>
       {PLAYER_COUNTERS.map((kind) => (
         <div key={kind} className="pair">
           <ByHand change="playerCounter" player={id} kind={kind} amount={1}>

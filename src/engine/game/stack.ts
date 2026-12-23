@@ -182,6 +182,7 @@ function startResolving(game: Game, item: StackItem): boolean {
     card.controller = item.controller;
     move(game, card.id, 'battlefield', { controller: item.controller, face: card.face });
   }
+  if (item.haste && isPermanent) card.tempKeywords.push('haste');
   return true;
 }
 

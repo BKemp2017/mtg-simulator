@@ -11,6 +11,7 @@ interface CastOptions {
   face?: number;
   x?: number;
   exileAfter?: boolean;
+  haste?: boolean;
 }
 
 function effectsOf({ types, script, text }: Face): Effect[] {
@@ -34,6 +35,7 @@ export function castSpell(game: Game, playerId: number, card: Card, options: Cas
   const cardFace = faceOf(card);
   const item = stackItem(game, 'spell', card, effectsOf(cardFace), cardFace.text);
   item.x = x;
+  item.haste = options.haste;
   game.stack.push(item);
   const where = from === 'graveyard' ? ' from the graveyard' : from === 'exile' ? ' from exile' : '';
   say(game, playerId, `casts ${cardFace.name}${x ? ` with X = ${x}` : ''}${where}.`, card.id);

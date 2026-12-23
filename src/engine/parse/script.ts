@@ -226,6 +226,21 @@ const readUnearth: LineReader = ({ raw, line, script }) => {
   return true;
 };
 
+const readSuspend: LineReader = ({ raw, line, typeLine, script }) => {
+  const [, count, price] = line.match(/^Suspend (\d+)—((?:\{[^}]+\})+)$/i) ?? [];
+  if (!count) return false;
+  script.suspend = true;
+  script.activated.push({
+    text: raw,
+    label: 'Suspend',
+    zone: 'hand',
+    cost: { mana: symbols(price) },
+    sorcerySpeed: !typeLine.includes('Instant'),
+    effects: [{ op: 'suspend', amount: +count, self: true }],
+  });
+  return true;
+};
+
 const readCrew: LineReader = ({ raw, line, script }) => {
   const power = line.match(/^Crew (\d+)$/i)?.[1];
   if (!power) return false;
@@ -382,6 +397,7 @@ const LINE_READERS: LineReader[] = [
   readCrew,
   readGraveyardCost,
   readUnearth,
+  readSuspend,
   readAlternativeCost,
   readTrigger,
   readExert,

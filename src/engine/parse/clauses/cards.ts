@@ -59,6 +59,13 @@ export const cardRules: ClauseRule[] = [
       return [{ op: 'exileTop', amount: fixed(1), who: whoOf(looked ?? taken), faceDown: !!faceDown }];
     },
   ),
+  whole(/^exile cards from the top of your library until you exile a nonland card$/i, (_, { context }) => {
+    context.lost = true;
+    return [{ op: 'exileUntilNonland' }];
+  }),
+  whole(pattern`^exile ~ with (${NUMBER}) time counters? on it$`, ([, count]) => [
+    { op: 'suspend', amount: toCount(count), self: true },
+  ]),
   whole(/^search target opponent's library for a card and exile it face down$/i, (_, { context }) => {
     context.lost = true;
     return [{ op: 'searchToExile', who: 'targetOpponent' }];

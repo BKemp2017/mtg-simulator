@@ -36,6 +36,8 @@ export const KEYWORD_HELP: Record<string, string> = {
   goad: 'Until your next turn it has to attack, and it has to attack somebody other than you if it can.',
   mayhem: 'If you discarded it this turn, you can cast it from your graveyard for its mayhem cost.',
   flashback: 'You can cast it once more from your graveyard for its flashback cost. Then it is exiled.',
+  suspend:
+    'It waits in exile with time counters. One comes off at the start of each of your turns, and after the last one you may cast it for free.',
   unearth:
     'Pay this in your main phase to bring it back from your graveyard for one turn. Then it is exiled for good.',
   ward: 'Opponents pay extra to target it, or their spell is countered.',

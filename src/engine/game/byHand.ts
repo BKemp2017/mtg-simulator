@@ -32,6 +32,8 @@ export type HandChange =
   | { change: 'setLife'; player: number; amount: number }
   | { change: 'draw'; player: number; amount: number }
   | { change: 'mill'; player: number; amount: number }
+  | { change: 'exileTop'; player: number }
+  | { change: 'timeCounter'; id: number; amount: number }
   | { change: 'shuffle'; player: number }
   | { change: 'token'; player: number; token: TokenSpec; amount?: number }
   | { change: 'mana'; player: number; color: string }
@@ -78,6 +80,12 @@ function describeHandChange(game: Game, change: HandChange, card: string): strin
       return `${who} draws ${change.amount === 1 ? 'an extra card' : `${change.amount} extra cards`}`;
     case 'mill':
       return `${who} mills ${change.amount}`;
+    case 'exileTop': {
+      const top = game.players[change.player].exile.at(-1);
+      return `${who} exiles ${top === undefined ? 'nothing' : nameOf(game, top)} from the top of the library`;
+    }
+    case 'timeCounter':
+      return `${card} ${change.amount > 0 ? 'gets' : 'loses'} a time counter (${game.cards[change.id].counters.time ?? 0} now)`;
     case 'shuffle':
       return `${who}'s library shuffled`;
     case 'token':
@@ -160,6 +168,17 @@ export function changeByHand(game: Game, change: HandChange) {
     case 'mill':
       mill(game, game.players[change.player], change.amount);
       break;
+    case 'exileTop': {
+      const top = game.players[change.player].library.at(-1);
+      if (top !== undefined) move(game, top, 'exile');
+      break;
+    }
+    case 'timeCounter': {
+      const card = game.cards[change.id];
+      card.counters.time = Math.max(0, (card.counters.time ?? 0) + change.amount);
+      card.suspended = card.counters.time > 0;
+      break;
+    }
     case 'shuffle':
       shuffleLibrary(game, game.players[change.player]);
       break;

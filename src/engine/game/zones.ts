@@ -66,6 +66,8 @@ const freshState = () => ({
   chosenType: undefined,
   askType: undefined,
   goadedBy: undefined,
+  suspended: undefined,
+  noBlocks: undefined,
   crewed: false,
   askCommandZone: false,
   shockLife: 0,

@@ -123,6 +123,18 @@ function Changes({ card }: { card: Card }) {
           Put onto the battlefield
         </ByHand>
       )}
+      {zone === 'exile' && (
+        <div className="pair">
+          <ByHand change="timeCounter" id={id} amount={1}>
+            +1 time counter
+          </ByHand>
+          {card.counters.time > 0 && (
+            <ByHand change="timeCounter" id={id} amount={-1}>
+              Remove one
+            </ByHand>
+          )}
+        </div>
+      )}
       <MoveButtons card={card} />
       {zone === 'battlefield' && <OwnershipChanges card={card} />}
     </>

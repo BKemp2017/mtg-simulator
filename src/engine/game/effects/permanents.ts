@@ -221,6 +221,12 @@ export function goad(run: EffectRun, effect: EffectOf<'goad'>) {
   }
 }
 
+/** "Until your next turn, those creatures can't block." */
+export function noBlocks(run: EffectRun, effect: EffectOf<'noBlocks'>) {
+  const { controller } = run.item;
+  for (const card of affectedCards(run, effect.to)) card.noBlocks = [...(card.noBlocks ?? []), controller];
+}
+
 export function watch(run: EffectRun, effect: EffectOf<'watch'>) {
   const { game, item } = run;
   const cards = affectedCards(run, effect.to).map((card) => card.id);

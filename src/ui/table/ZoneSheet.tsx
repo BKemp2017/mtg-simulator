@@ -18,7 +18,7 @@ const CardOrBack = ({ hidden, children }: { hidden: boolean; children: ReactNode
   hidden ? <span className="facedown">Face down</span> : children;
 
 export function ZoneSheet({ player: id, zone, close }: ZoneSheetProps) {
-  const { game, changeByHand, openMenu } = useTable();
+  const { game, phone, changeByHand, openMenu } = useTable();
   const player = game.players[id];
   const isLibrary = zone === 'library';
   const cards = [...player[zone]];
@@ -33,7 +33,8 @@ export function ZoneSheet({ player: id, zone, close }: ZoneSheetProps) {
           </h2>
           {isLibrary && (
             <p className="dim">
-              Sorted by name, so this doesn't show what you'll draw. Click a card to move it.
+              Sorted by name, so the first card here is not your top card. For the top card, use{' '}
+              {phone ? 'More' : 'Change by hand'} under your library. Click a card to move it.
             </p>
           )}
         </div>
@@ -66,6 +67,7 @@ export function ZoneSheet({ player: id, zone, close }: ZoneSheetProps) {
               }}
             >
               <CardImage def={game.cards[card].def} />
+              {game.cards[card].counters.time > 0 && <small>{game.cards[card].counters.time} time</small>}
             </button>
           </CardOrBack>
         ))}

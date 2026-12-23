@@ -110,6 +110,10 @@ export const permanentRules: ClauseRule[] = [
     const to = remember(parseSelector(what, context), context);
     return to && asChoice({ op: 'goad', to });
   }),
+  whole(/^until your next turn, (.+?) can't block$/i, ([, what], clause) => {
+    const to = readSubject(what, clause);
+    return to && [{ op: 'noBlocks', to }];
+  }),
   whole(/^(.+?) can't be blocked this turn$/i, ([, what], { context }) => {
     const to = remember(parseSelector(what, context), context);
     return to && giveKeywords(to, ['unblockable']);
