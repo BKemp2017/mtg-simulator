@@ -2,7 +2,7 @@
 import type { Amount, Effect } from '../../types.ts';
 import { readAmount, readEach } from '../amounts.ts';
 import { allOf, parseSelector, pluralFilter, remember } from '../targets.ts';
-import { NUMBER, fixed, pattern, readKeywords, readNumber } from '../words.ts';
+import { NUMBER, fixed, pattern, readKeywords, readNumber, singular } from '../words.ts';
 import type { Clause, ClauseRule } from './rules.ts';
 import { action, whole } from './rules.ts';
 
@@ -31,6 +31,20 @@ export const permanentRules: ClauseRule[] = [
       const amount = whereX ? readAmount(whereX, context) : count ? readNumber(count) : fixed(1);
       if (!to || to.sel === 'all' || !amount) return null;
       return asChoice({ op: 'connive', amount, to });
+    },
+  ),
+  action(/^gain control of (.+) until end of turn$/i, ([, what], { asChoice, context }) => {
+    const to = remember(parseSelector(what, context), context);
+    return to && asChoice({ op: 'steal', to, untilEndOfTurn: true });
+  }),
+  whole(
+    /^(.+?) becomes? (?:an? )?([A-Z]\w+) in addition to (?:its|their) other types(?: and gains? ([a-z, ]+?))? until end of turn$/,
+    ([, what, type, abilities], clause) => {
+      const to = readSubject(what, clause);
+      const keywords = abilities ? readKeywords(abilities) : [];
+      if (!to || !keywords) return null;
+      const size = { power: fixed(0), toughness: fixed(0) };
+      return [{ op: 'pump', ...size, keywords, types: [singular(type)], to }];
     },
   ),
   action(/^(destroy|exile|tap|untap|gain control of) (.+)$/i, ([, verb, what], clause) => {

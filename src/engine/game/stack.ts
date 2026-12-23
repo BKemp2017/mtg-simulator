@@ -1,5 +1,5 @@
 // The engine's heartbeat: keep the game moving until somebody has a decision to make.
-import { faceOf, opponents, permanents, sameTarget } from '../state.ts';
+import { faceOf, opponents, sameTarget } from '../state.ts';
 import type { Effect, Game, StackItem } from '../types.ts';
 import { endCombat } from './combat.ts';
 import { runEffect } from './effects.ts';
@@ -10,7 +10,7 @@ import { ask } from './prompts.ts';
 import { random } from './random.ts';
 import { checkStateBasedActions } from './stateChecks.ts';
 import { chooseTargets, hasTargets, legalTargets, targetSpecOf } from './targets.ts';
-import { advance, beginTurn, offerWindow } from './turns.ts';
+import { advance, beginTurn, offerWindow, wearOff } from './turns.ts';
 import { move } from './zones.ts';
 
 /** Far more steps than any real turn needs. It only stops a loop that would never end. */
@@ -43,11 +43,7 @@ export function pump(game: Game) {
 function skipRestOfTurn(game: Game) {
   game.triggers = [];
   endCombat(game);
-  for (const card of permanents(game)) {
-    card.damage = 0;
-    card.tempPower = card.tempToughness = 0;
-    card.tempKeywords = [];
-  }
+  wearOff(game);
   beginTurn(game);
 }
 

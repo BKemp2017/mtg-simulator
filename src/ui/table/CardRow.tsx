@@ -34,7 +34,7 @@ function pileKey(card: Card, { selection, defender, highlighted }: TableTools, h
   return JSON.stringify([
     [card.def, card.face, card.tapped, card.commander, card.attached, card.counters, card.chosenType],
     isType(card, 'Creature') && card.summoningSick,
-    [card.damage, card.tempPower, card.tempToughness, card.tempKeywords],
+    [card.damage, card.tempPower, card.tempToughness, card.tempKeywords, card.tempTypes],
     [card.attacking, card.blocking, attacks[card.id], blocks[card.id]],
     [holding === card.id, highlighted.has(card.id)],
     defender?.kind === 'card' && defender.id === card.id,

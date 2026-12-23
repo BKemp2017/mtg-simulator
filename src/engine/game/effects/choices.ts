@@ -1,6 +1,6 @@
 // "You may", and the parts of a card the game can't read.
 import { planMana } from '../../mana.ts';
-import { matches, opponents } from '../../state.ts';
+import { countMatching, matches, opponents } from '../../state.ts';
 import type { Effect } from '../../types.ts';
 import { payMana } from '../costs.ts';
 import { say } from '../log.ts';
@@ -85,6 +85,13 @@ export function flashForType({ game, item, source }: EffectRun) {
 export function forEachOpponent(run: EffectRun, effect: EffectOf<'forEachOpponent'>) {
   const rivals = opponents(run.game, run.item.controller).map((player) => player.id);
   insertEffects(run.item, run.index, [{ op: 'noop' }, ...oncePerOpponent(effect.effects, rivals)]);
+}
+
+/** "Then if you control six or more Humans, draw a card." */
+export function ifYouControl(run: EffectRun, effect: EffectOf<'ifYouControl'>) {
+  const { game, item, index } = run;
+  const count = countMatching(game, effect.filter, item.controller, item.card);
+  if (count >= effect.min) insertEffects(item, index, [{ op: 'noop' }, ...effect.effects]);
 }
 
 /** "You may pay {1}. If you do, …" */

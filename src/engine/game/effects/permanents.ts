@@ -3,9 +3,9 @@ import { faceOf, hasKeyword, livingPlayers, nameOf, permanents, statsOf } from '
 import type { Card, Reference, Selector, StackItem, Target } from '../../types.ts';
 import { damage } from '../damage.ts';
 import { say } from '../log.ts';
-import { playersFor, refTargets } from '../targets.ts';
+import { asTargets, playersFor, refTargets } from '../targets.ts';
 import { fireTriggers } from '../triggers.ts';
-import { createCopy, createToken, leaveZone, move, putInGraveyard } from '../zones.ts';
+import { changeControl, createCopy, createToken, move, putInGraveyard } from '../zones.ts';
 import { insertEffects } from './insert.ts';
 import type { EffectOf, EffectRun } from './run.ts';
 import { affectedCards, plural, resolveAmount } from './run.ts';
@@ -99,14 +99,17 @@ export function exert(run: EffectRun, effect: EffectOf<'exert'>) {
 }
 
 export function gainControl(run: EffectRun, effect: EffectOf<'steal'>) {
-  const { game, item } = run;
-  for (const card of affectedCards(run, effect.to)) {
-    leaveZone(game, card);
-    card.controller = item.controller;
-    card.summoningSick = true;
-    card.attacking = null;
-    game.players[item.controller].battlefield.push(card.id);
-    say(game, item.controller, `takes control of ${nameOf(game, card.id)}.`, card.id);
+  const { game, item, index } = run;
+  const cards = affectedCards(run, effect.to);
+  // "Untap those creatures": once they're yours, "creatures your opponents control" wouldn't find them.
+  item.targets[index] = asTargets(cards.map((card) => card.id));
+  for (const card of cards) {
+    // Borrowing something that's already borrowed doesn't change who gets it back.
+    card.returnTo = effect.untilEndOfTurn ? (card.returnTo ?? card.controller) : undefined;
+    if (card.controller === item.controller) continue;
+    changeControl(game, card, item.controller);
+    const howLong = effect.untilEndOfTurn ? ' until end of turn' : '';
+    say(game, item.controller, `takes control of ${nameOf(game, card.id)}${howLong}.`, card.id);
   }
 }
 
@@ -144,6 +147,7 @@ export function pump(run: EffectRun, effect: EffectOf<'pump'>) {
     card.tempPower += power;
     card.tempToughness += toughness;
     card.tempKeywords.push(...effect.keywords);
+    if (effect.types) card.tempTypes = [...(card.tempTypes ?? []), ...effect.types];
   }
 }
 

@@ -7,6 +7,7 @@ import {
   faceOf,
   hasKeyword,
   isType,
+  nameOf,
   permanents,
   statics,
 } from '../state.ts';
@@ -19,7 +20,7 @@ import { ask } from './prompts.ts';
 import { emptyPool, freeMulligans } from './setup.ts';
 import { asTargets } from './targets.ts';
 import { fireTriggers, stackItem } from './triggers.ts';
-import { addLore, drawCards, move } from './zones.ts';
+import { addLore, changeControl, drawCards, move } from './zones.ts';
 
 export function enterPhase(game: Game, phase: Phase) {
   game.phase = phase;
@@ -76,6 +77,7 @@ export function beginTurn(game: Game) {
   for (const each of game.players) {
     each.discarded = each.drawn = 0;
     each.castThisTurn = [];
+    each.entered = [];
     each.flashFor = undefined;
   }
   enterPhase(game, 'untap');
@@ -298,6 +300,25 @@ function sendTokensAway(game: Game) {
 
 const MAX_HAND_SIZE = 7;
 
+/** 514.2: damage and "until end of turn" effects wear off together. */
+export function wearOff(game: Game) {
+  for (const card of permanents(game)) {
+    card.damage = 0;
+    card.deathtouched = false;
+    card.tempPower = card.tempToughness = 0;
+    card.tempKeywords = [];
+    card.tempTypes = undefined;
+    card.crewed = false;
+    if (card.returnTo === undefined) continue;
+    const { returnTo } = card;
+    card.returnTo = undefined;
+    if (returnTo === card.controller || game.players[returnTo].lost) continue;
+    changeControl(game, card, returnTo);
+    say(game, returnTo, `gets ${nameOf(game, card.id)} back.`, card.id);
+  }
+  game.version++;
+}
+
 function cleanup(game: Game, player: Player): boolean {
   const extra = player.hand.length - MAX_HAND_SIZE;
   const noLimit = () =>
@@ -319,15 +340,7 @@ function cleanup(game: Game, player: Player): boolean {
     return true;
   }
   endPermissions(game);
-  // 514.2: damage and "until end of turn" effects wear off together.
-  for (const card of permanents(game)) {
-    card.damage = 0;
-    card.deathtouched = false;
-    card.tempPower = card.tempToughness = 0;
-    card.tempKeywords = [];
-    card.crewed = false;
-  }
-  game.version++;
+  wearOff(game);
   beginTurn(game);
   return true;
 }

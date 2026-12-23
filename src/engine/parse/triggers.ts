@@ -191,6 +191,8 @@ function readEvent(text: string): { event: Event; length: number } | null {
 
 const COUNT_CONDITION = pattern`^if you control (?:(${NUMBER}) or more|an?) ([^,]+), `;
 
+const ENTERED_CONDITION = pattern`^if (another|${NUMBER})(?: or more)? ([^,]+?) entered(?: the battlefield)? under your control this turn, `;
+
 const ONCE_PER_TURN = /\s*This ability triggers only once each turn\.$/i;
 
 /** "Defending player" is only certain when the card itself, or what it's attached to, is attacking. */
@@ -225,6 +227,14 @@ export function parseTriggers(line: string): Trigger[] | null {
     count.controller = 'you';
     condition = { count, min: counted[1] ? toCount(counted[1]) : 1 };
     body = body.slice(counted[0].length);
+  }
+  // "if another Human entered the battlefield under your control this turn, ..."
+  const arrived = body.match(ENTERED_CONDITION);
+  const entered = arrived && parseFilter(arrived[2]);
+  if (arrived && entered && !condition) {
+    if (/^another$/i.test(arrived[1])) entered.other = true;
+    condition = { entered, min: /^another$/i.test(arrived[1]) ? 1 : toCount(arrived[1]) };
+    body = body.slice(arrived[0].length);
   }
   const hasOtherCondition = /^if [^,]+, /i.test(body);
   const byHand: Effect[] = [{ op: 'manual', text: line }];

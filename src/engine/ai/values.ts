@@ -5,6 +5,7 @@ import {
   amountOf,
   canAttack,
   countLands,
+  countMatching,
   faceOf,
   isType,
   manaValueOf,
@@ -169,6 +170,10 @@ export function effectWorth(game: Game, effect: Effect, me: number, sourceId: nu
       return 3.5;
     case 'restToHand':
       return 4;
+    case 'ifYouControl':
+      return countMatching(game, effect.filter, me, sourceId) >= effect.min
+        ? totalWorth(game, effect.effects, me, sourceId, x)
+        : 0;
     case 'goad':
       return 1.5 * rivals.length;
     case 'watch':
@@ -209,9 +214,10 @@ export function effectWorth(game: Game, effect: Effect, me: number, sourceId: nu
     case 'tap': {
       const share = REMOVAL_WORTH[effect.op];
       const { to } = effect;
+      const borrows = effect.op === 'steal' && effect.untilEndOfTurn;
       const hits = (filter: Filter) => (card: Card) => matches(game, card, filter, me, sourceId);
       if (to.sel === 'all') return sweepValue(game, me, hits(to.filter)) * share;
-      if (to.sel === 'target') return bestOf(game, me, hits(to.spec.filter ?? {})) * share;
+      if (to.sel === 'target') return bestOf(game, me, hits(to.spec.filter ?? {})) * (borrows ? 0.5 : share);
       return 0;
     }
     case 'pump': {

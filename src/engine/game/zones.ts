@@ -26,6 +26,16 @@ export function leaveZone(game: Game, card: Card) {
   if (index >= 0) list!.splice(index, 1);
 }
 
+export function changeControl(game: Game, card: Card, playerId: number) {
+  leaveZone(game, card);
+  card.controller = playerId;
+  card.summoningSick = true;
+  card.attacking = null;
+  card.blocking = null;
+  game.players[playerId].battlefield.push(card.id);
+  game.version++;
+}
+
 /** Everything a permanent forgets when it changes zones. */
 const freshState = () => ({
   tapped: false,
@@ -36,6 +46,8 @@ const freshState = () => ({
   tempPower: 0,
   tempToughness: 0,
   tempKeywords: [],
+  tempTypes: undefined,
+  returnTo: undefined,
   attached: null,
   attacking: null,
   blocking: null,
@@ -139,7 +151,9 @@ function detachFrom(game: Game, id: number) {
 function enterBattlefield(game: Game, card: Card, options: MoveOptions, from: Zone) {
   card.controller = options.controller ?? card.controller;
   if (options.face !== undefined) card.face = options.face;
-  game.players[card.controller].battlefield.push(card.id);
+  const player = game.players[card.controller];
+  player.battlefield.push(card.id);
+  player.entered = [...(player.entered ?? []), card.id];
   game.version++;
   const { loyalty, script } = faceOf(card);
   const { shock, counters, chooseType } = script.enters;

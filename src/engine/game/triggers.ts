@@ -67,6 +67,11 @@ function triggerApplies(game: Game, card: Card, trigger: Trigger, event: GameEve
       const rivals = livingPlayers(game).filter((player) => player.seat !== 'horde');
       const mostLife = Math.max(...rivals.map((player) => player.life));
       if (!event.def || game.players[defenderPlayer(game, event.def)].life < mostLife) return false;
+    } else if ('entered' in trigger.condition) {
+      const { entered, min } = trigger.condition;
+      const cards = (game.players[card.controller].entered ?? []).map((id) => game.cards[id]);
+      if (cards.filter((other) => matches(game, other, entered, card.controller, card.id)).length < min)
+        return false;
     } else if (countMatching(game, trigger.condition.count, card.controller, card.id) < trigger.condition.min)
       return false;
   }

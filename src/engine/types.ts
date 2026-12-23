@@ -88,7 +88,7 @@ export type Effect =
       divided?: boolean;
     }
   | {
-      op: 'destroy' | 'exile' | 'bounce' | 'tap' | 'untap' | 'steal' | 'tuck' | 'pick' | 'exert';
+      op: 'destroy' | 'exile' | 'bounce' | 'tap' | 'untap' | 'tuck' | 'pick' | 'exert';
       to: Selector;
     }
   /** `after` only happens if it really was sacrificed. */
@@ -101,6 +101,8 @@ export type Effect =
       toughness: Amount;
       negative?: [boolean, boolean];
       keywords: string[];
+      /** "It becomes a Villain in addition to its other types" */
+      types?: string[];
       to: Selector;
     }
   | { op: 'token'; amount: Amount; token: TokenSpec; tapped?: boolean; attacking?: boolean; who: Who }
@@ -178,6 +180,9 @@ export type Effect =
   /** "Exile this Saga, then return it to the battlefield transformed" */
   | { op: 'returnTransformed' | 'chooseType' | 'flashForType' }
   | { op: 'goad'; to: Selector }
+  | { op: 'steal'; to: Selector; untilEndOfTurn?: boolean }
+  /** "Then if you control six or more Humans, …" */
+  | { op: 'ifYouControl'; filter: Filter; min: number; effects: Effect[] }
   /** "Until your next turn, whenever any of those creatures deals combat damage to a player, …" */
   | { op: 'watch'; to: Selector; effects: Effect[]; text: string }
   | { op: 'attach'; to: Selector }
@@ -261,7 +266,7 @@ export interface Trigger {
   subject?: 'self' | 'attached' | Filter;
   orSelf?: boolean; // whose event
   turn?: 'you' | 'opponent' | 'any'; // for phase triggers / cast triggers
-  condition?: { count: Filter; min: number } | { mostLife: true };
+  condition?: { count: Filter; min: number } | { entered: Filter; min: number } | { mostLife: true };
   combatOnly?: boolean;
   /** Only when you are attacked, not another player or a planeswalker. */
   attacksYou?: boolean;
@@ -368,6 +373,9 @@ export interface Card {
   tempPower: number;
   tempToughness: number;
   tempKeywords: string[];
+  tempTypes?: string[];
+  /** Borrowed until end of turn: who gets it back. */
+  returnTo?: number;
   attached: number | null;
   commander: boolean;
   token: boolean;
@@ -441,6 +449,8 @@ export interface Player {
   /** Cards drawn this turn, and spells cast this turn. */
   drawn?: number;
   castThisTurn?: number[];
+  /** What entered under this player's control this turn. */
+  entered?: number[];
   /** The next spell of this creature type can be cast at instant speed. */
   flashFor?: string;
   /** Counts shuffles, so the table knows when to animate one. */

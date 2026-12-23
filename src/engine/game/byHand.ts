@@ -7,11 +7,11 @@ import { say } from './log.ts';
 import { shuffleLibrary } from './random.ts';
 import { pump } from './stack.ts';
 import {
+  changeControl,
   createCard,
   createToken,
   discard,
   drawCards,
-  leaveZone,
   mill,
   move,
   putInGraveyard,
@@ -23,6 +23,7 @@ export type HandChange =
   | { change: 'counter'; id: number; kind: string; amount: number }
   | { change: 'damage'; id: number; amount: number }
   | { change: 'pump'; id: number; power: number; toughness: number }
+  | { change: 'keyword'; id: number; keyword: string }
   | { change: 'attach'; id: number; to: number | null }
   | { change: 'copy'; id: number }
   | { change: 'flip'; id: number }
@@ -57,6 +58,8 @@ function describeHandChange(game: Game, change: HandChange, card: string): strin
       return `${change.amount} damage to ${card}`;
     case 'pump':
       return `${card} gets ${signed(change.power)}/${signed(change.toughness)} this turn`;
+    case 'keyword':
+      return `${card} gains ${change.keyword} this turn`;
     case 'attach':
       return change.to === null ? `${card} unattached` : `${card} attached to ${nameOf(game, change.to)}`;
     case 'copy':
@@ -119,6 +122,9 @@ export function changeByHand(game: Game, change: HandChange) {
       game.cards[change.id].tempPower += change.power;
       game.cards[change.id].tempToughness += change.toughness;
       break;
+    case 'keyword':
+      game.cards[change.id].tempKeywords.push(change.keyword);
+      break;
     case 'attach':
       game.cards[change.id].attached = change.to;
       break;
@@ -138,9 +144,8 @@ export function changeByHand(game: Game, change: HandChange) {
     }
     case 'control': {
       const card = game.cards[change.id];
-      leaveZone(game, card);
-      card.controller = change.player;
-      game.players[change.player].battlefield.push(card.id);
+      card.returnTo = undefined;
+      changeControl(game, card, change.player);
       break;
     }
     case 'life':

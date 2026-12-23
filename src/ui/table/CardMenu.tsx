@@ -164,6 +164,11 @@ function PermanentChanges({ card }: { card: Card }) {
           </ByHand>
         </div>
       )}
+      {isType(card, 'Creature') && (
+        <ByHand change="keyword" id={id} keyword="haste">
+          Haste this turn
+        </ByHand>
+      )}
       {faceOf(card).loyalty !== undefined && (
         <div className="pair">
           <ByHand change="counter" id={id} kind="loyalty" amount={1}>

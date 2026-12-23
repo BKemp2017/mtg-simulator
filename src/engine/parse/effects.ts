@@ -4,7 +4,7 @@ import type { Context } from './amounts.ts';
 import { clauseOf } from './clauses.ts';
 import { parseFilter } from './filters.ts';
 import { addToCastNow, addToExile } from './exile.ts';
-import { capitalize, readKeywords } from './words.ts';
+import { NUMBER, capitalize, pattern, readKeywords, toCount } from './words.ts';
 
 const PRONOUN = /\b(?:it|its|them|they|those|that (?:creature|permanent|artifact|token|card|land)(?:'s)?)\b/i;
 const THAT_CARD = /\bthat (?:creature|permanent|artifact|land)\b/i;
@@ -14,7 +14,7 @@ const EXPLAINS_ITSELF =
 
 /** Is there an "it" or "that creature" here that could mean the wrong card? */
 function isUnclear(text: string, context: Context): boolean {
-  if (context.group && /\b(?:them|those creatures)\b/i.test(text) && !/\b(?:it|its|that)\b/i.test(text))
+  if (context.group && /\b(?:them|they|those creatures)\b/i.test(text) && !/\b(?:it|its|that)\b/i.test(text))
     return false;
   if (EXPLAINS_ITSELF.test(text.trim())) return false;
   return context.lost ? PRONOUN.test(text) : context.it === 'self' && THAT_CARD.test(text);
@@ -46,7 +46,8 @@ export function clause(source: string, context: Context): Effect[] | null {
     if ('to' in effect && effect.to.sel === 'all') {
       // Tapping "all untapped creatures" would leave none to look back at.
       const { tapped, untapped } = effect.to.filter;
-      context.group = tapped || untapped ? undefined : effect.to;
+      if (effect.op === 'steal') context.group = { sel: 'ref', ref: 'everyTarget' };
+      else context.group = tapped || untapped ? undefined : effect.to;
     } else if ('to' in effect && effect.to.sel === 'target') context.group = undefined;
     if (
       effect.op === 'token' ||
@@ -145,7 +146,7 @@ export function parseEffects(text: string, trigger = false, it: Reference = 'sel
       choice.oncePerTurn = true;
       continue;
     }
-    const read = readOptional(sentence, context);
+    const read = readIfYouControl(sentence, sentences[i + 1], context) ?? readOptional(sentence, context);
     if (read) {
       effects.push(...read);
       continue;
@@ -191,6 +192,22 @@ const othersDependOn = (sentence: string, later: string[]) =>
 
 const CAST_FROM_GRAVEYARD =
   /^you may cast target (.+? card)( with mana value less than or equal to (?:his|her|its|~'s) power)? from your graveyard( without paying its mana cost)?\.?$/i;
+
+const IF_YOU_CONTROL = pattern`^(?:Then )?if you control (?:(${NUMBER}) or more|an?) ([^,]+), (.+)$`;
+
+/** "Then if you control six or more Humans, draw a card." */
+function readIfYouControl(sentence: string, next: string | undefined, context: Context): Effect[] | null {
+  const match = sentence.match(IF_YOU_CONTROL);
+  // "An artifact and an enchantment" asks for both, which one count can't say.
+  if (!match || / and an? /i.test(match[2]) || /\binstead\b/i.test(sentence)) return null;
+  if (/^(?:otherwise|if you do)\b/i.test(next ?? '')) return null;
+  const filter = parseFilter(match[2]);
+  const effects = filter && readSentence(tidy(match[3]), context);
+  // Targets are picked before anyone counts, so those are left alone.
+  if (!effects || JSON.stringify(effects).includes('"sel":"target"')) return null;
+  filter.controller = 'you';
+  return [{ op: 'ifYouControl', filter, min: match[1] ? toCount(match[1]) : 1, effects }];
+}
 
 /** Reads one sentence, including "You may…". */
 function readOptional(sentence: string, context: Context): Effect[] | null {

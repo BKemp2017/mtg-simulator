@@ -175,12 +175,13 @@ const isEveryType = (card: Card) => faceOf(card).script.keywords.includes('chang
 const hasSubtype = (card: Card, type: string) =>
   faceOf(card).subtypes.includes(type) ||
   (card.chosenType === type && !!faceOf(card).script.isChosenType) ||
+  !!card.tempTypes?.includes(type) ||
   (isEveryType(card) && !NOT_CREATURE_TYPES.has(type));
 
 export function creatureTypesOf(card: Card): string[] {
   const { subtypes, types, script } = faceOf(card);
   if (!types.includes('Creature') && !types.includes('Kindred')) return [];
-  const printed = subtypes.filter((type) => !NOT_CREATURE_TYPES.has(type));
+  const printed = [...subtypes, ...(card.tempTypes ?? [])].filter((type) => !NOT_CREATURE_TYPES.has(type));
   return script.isChosenType && card.chosenType ? [...printed, card.chosenType] : printed;
 }
 const shareType = (a: Card, b: Card) =>

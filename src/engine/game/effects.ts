@@ -74,6 +74,7 @@ const HANDLERS: { [Op in Effect['op']]: (run: EffectRun, effect: EffectOf<Op>) =
   chooseType: choices.chooseType,
   flashForType: choices.flashForType,
   goad: onPermanents.goad,
+  ifYouControl: choices.ifYouControl,
   watch: onPermanents.watch,
   noop: nothing,
 };
