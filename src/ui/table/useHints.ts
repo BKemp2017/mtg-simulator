@@ -1,6 +1,6 @@
 // The hint button: first a nudge, then the answer, then a look-ahead that tests it.
 import { useMemo, useState } from 'react';
-import { hintFor } from '../../engine/teach.ts';
+import { hintFor } from '../../engine/coach/hints.ts';
 import type { Game } from '../../engine/types.ts';
 import type { Coaching } from '../prefs.ts';
 import { ME } from './useGame.ts';

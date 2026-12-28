@@ -13,7 +13,8 @@ import {
   waiting,
 } from '../src/engine/game.ts';
 import { canAttack, canBlock, cloneGame, hasKeyword, sameTarget } from '../src/engine/state.ts';
-import { hintFor, rightNow } from '../src/engine/teach.ts';
+import { hintFor } from '../src/engine/coach/hints.ts';
+import { rightNow } from '../src/engine/teach.ts';
 import { simulate } from '../src/engine/sim.ts';
 import type { Game } from '../src/engine/types.ts';
 import { card, land } from './helpers.ts';

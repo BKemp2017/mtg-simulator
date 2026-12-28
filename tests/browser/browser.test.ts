@@ -112,9 +112,9 @@ describe('on a computer', () => {
     withPage(DESKTOP, async (page) => {
       await startGame(page);
       await button(page, 'Hint').click();
-      expect(await page.locator('.hintbox b').count()).toBe(0);
+      expect(await page.locator('.hintbox p b').count()).toBe(0);
       await button(page, 'Show me the play').click();
-      expect(await page.locator('.hintbox b').count()).toBe(1);
+      expect(await page.locator('.hintbox p b').count()).toBe(1);
       await page.locator('.side footer select').first().selectOption('off');
       expect(await page.locator('.hintb, .hintbox, .hc.can').count()).toBe(0);
     }));

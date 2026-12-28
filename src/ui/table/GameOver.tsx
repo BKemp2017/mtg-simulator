@@ -19,7 +19,11 @@ interface GameOverProps {
 
 function describeEnding({ winner, players, turn }: Game) {
   const me = players[ME];
-  if (winner === ME) return { title: 'You win', text: `It took ${turn} turns and ${me.damageDealt} damage.` };
+  if (winner === ME)
+    return {
+      title: 'You win',
+      text: `It took ${turn} ${turn === 1 ? 'turn' : 'turns'} and ${me.damageDealt} damage.`,
+    };
   return {
     title: winner === null ? 'Draw' : `${players[winner].name} wins`,
     text: me.lostBecause ? `You're out: ${me.lostBecause}.` : '',

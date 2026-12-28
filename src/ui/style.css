@@ -489,12 +489,6 @@ a.btn {
   grid-template-columns: repeat(3, 1fr);
   gap: 10px;
 }
-.inhint {
-  flex: 1;
-  min-width: 200px;
-  color: var(--gold);
-  order: 3;
-}
 .end ul {
   margin: 0;
   padding-left: 18px;
@@ -1057,6 +1051,24 @@ a.btn {
 }
 .coach h2 {
   font-size: 19px;
+}
+.others {
+  margin: 8px 0 0;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+.others b {
+  font-weight: 640;
+}
+.sheet .others {
+  padding-left: 0;
+  max-height: none;
+}
+.sheet > .hintbox {
+  scroll-margin-bottom: 70px;
 }
 .hintbox {
   background: #3b3222;

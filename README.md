@@ -120,14 +120,14 @@ Turn the coaching down as you improve. You can change it mid-game:
 
 ### Review after each game
 
-When a game ends, the window shows how it went and up to three turns where a different play would have helped: a missed knockout, a land or mana you didn't use, an attack or a block. Each tip is tested by playing both choices many times, and ones that didn't hold up are left out. **Go back and try it** returns you to that turn, if it's within your last 60 decisions. With coaching off, press **Review the game** to see it.
+When a game ends, the window shows how it went and up to four turns where a different play would have helped: a missed knockout, a land or mana you didn't use, an attack, a block, or a strong card you discarded. Each one says why the other play was better in that exact position. Each tip is tested by playing both choices many times, and ones that didn't hold up are left out. **Go back and try it** returns you to that turn, if it's within your last 60 decisions. With coaching off, press **Review the game** to see it.
 
 ## Controls
 
 - **Click or drag** a card to play it. Cards you can play right now have a teal outline, unless coaching is off. Clicking one you can't play tells you why.
 - **Right-click** any card for its abilities, tapping for mana, and changes by hand.
 - **Life, library and tokens** sit next to your life total: `+` and `−`, Shuffle, + Treasure, and Tokens. Click the deck to look through it and take a card. To draw an extra card, use **Change by hand**. These ignore the rules, and the game does all of it for you when a card says to, so you only need them for cards it can't read.
-- **Hint** (or `H`) gives a nudge first, then the play and the reason. **Test it** plays out quick games from your position and compares your options.
+- **Hint** (or `H`) gives a nudge first, then the play, the reasons in this exact position (mana, life totals, who can block, what a card does), and what speaks against your other options. **Test it** plays out quick games from your position and compares your options.
 - **Undo** (or `Ctrl+Z`) goes back up to 60 decisions.
 - **Space** presses the main button.
 
@@ -173,12 +173,13 @@ Every file starts with what it's for, and files stay short enough to read in one
 | `src/engine/` | The rules engine. It has no UI code. A game is plain data, which is what makes undo and look-ahead possible |
 | `src/engine/parse/` | Reads a card's text and turns it into effects |
 | `src/engine/game/` | The referee: turns, casting, combat, triggers, and changes by hand |
-| `src/engine/ai/` | How the computer decides. The coach's hints use the same code |
+| `src/engine/coach/` | Hints: which play, and why it beats the others here |
+| `src/engine/ai/` | How the computer decides. `worth.ts` judges what a card in your hand is worth. The coach's hints use the same code |
 | `src/ui/` | The React app. `table/` is the game itself and `home/` is where you pick decks and opponents |
 | `server/` | A small local server. It gets cards from Scryfall and precons from MTGJSON, saves what it downloads, and keeps your decks in `.data/decks.json`. It only listens on this computer; Tailscale forwards to it |
 | `tests/` | Rules, whole games, the server, and the app in a real browser |
 
-`parse.ts`, `game.ts` and `ai.ts` in `src/engine/` are the front doors to the folders with the same names. Three more files there are worth knowing: `sim.ts` plays ahead to test options, `teach.ts` holds the coach's words, and `review.ts` looks back over a finished game.
+`parse.ts`, `game.ts` and `ai.ts` in `src/engine/` are the front doors to the folders with the same names. Three more files there are worth knowing: `sim.ts` plays ahead to test options, `teach.ts` explains keywords and phases, and `review.ts` looks back over a finished game.
 
 ### Good places to start
 

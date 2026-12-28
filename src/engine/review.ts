@@ -4,6 +4,13 @@ import { getDef } from './cards.ts';
 import type { Action } from './ai.ts';
 import { describe, pickAnswer, planAttack, planBlocks, rankActions } from './ai.ts';
 import { endMainPhase, listNames, waiting, wayToPlay } from './game.ts';
+import { isFromHand } from './ai/prompts.ts';
+import type { Discard } from './ai/worth.ts';
+import { rankDiscards } from './ai/worth.ts';
+import { choiceHint, whyDiscard, whyKeep } from './coach/choices.ts';
+import { explainAttack, explainBlocks } from './coach/fights.ts';
+import { explainPlay } from './coach/plays.ts';
+import { nick, whatItDoes } from './coach/summary.ts';
 import { manaAvailable } from './mana.ts';
 import { simulate } from './sim.ts';
 import {
@@ -20,7 +27,8 @@ import {
 } from './state.ts';
 import type { Game } from './types.ts';
 
-type MomentKind = 'mulligan' | 'land' | 'mana' | 'choice' | 'lethal' | 'attack' | 'risky' | 'block';
+type MomentKind =
+  'mulligan' | 'discard' | 'land' | 'mana' | 'choice' | 'lethal' | 'attack' | 'risky' | 'block';
 
 export interface Moment {
   id: number;
@@ -99,7 +107,7 @@ export function noteMove(record: GameRecord, move: Move): GameRecord {
   });
   switch (decision.kind) {
     case 'prompt':
-      return add(record, [noteMulligan(move)]);
+      return add(record, [noteMulligan(move), noteDiscard(move)]);
     case 'attack':
       return add(record, [noteAttack(before, me, move.combat)]);
     case 'block':
@@ -145,10 +153,53 @@ function noteMulligan({ before, after, me }: Move): NewMoment | null {
     kind: 'mulligan',
     happened: `You kept an opening hand with ${lands} land${lands === 1 ? '' : 's'}.`,
     instead: 'Take the mulligan.',
-    why: 'Look for 2 to 5 lands and something you can cast early.',
+    why: choiceHint(before, me, pending).why,
     weight: 7,
   };
 }
+
+// ---- Discards ----
+
+/** Letting go of something this much better than what you kept is worth a word. */
+const TOO_GOOD_TO_DISCARD = 3;
+
+/** You gave up a card that was worth a lot more than another one you held. */
+function noteDiscard({ before, after, me }: Move): NewMoment | null {
+  const { pending } = before;
+  if (!pending || pending.intent !== 'lose' || !isFromHand(before, pending) || !pending.min) return null;
+  const ids = pending.options!.map(({ id }) => id);
+  const ranked = rankDiscards(before, me, ids, pending.op === 'connive');
+  const gone = ranked.filter(({ id }) => !after.players[me].hand.includes(id));
+  const coach = ranked.slice(0, pending.min);
+  if (gone.length !== coach.length) return null;
+  const [mistake] = gone.sort((a, b) => b.loss - a.loss);
+  const [instead] = coach.filter(({ id }) => !gone.some((other) => other.id === id));
+  if (!mistake || !instead) return null;
+  const gap = mistake.loss - instead.loss;
+  if (gap < TOO_GOOD_TO_DISCARD) return null;
+  const [lost, better] = [mistake, instead].map(({ id }) => nick(before, id));
+  // Only what sets this discard apart from yours: "+1/+1 counter" isn't a reason if both would give one.
+  const shared = mistake.gains.map(({ text }) => text);
+  const apart = { ...instead, gains: instead.gains.filter(({ text }) => !shared.includes(text)) };
+  const asAnswer = (cards: Discard[], label: string): Action => ({
+    type: 'answer',
+    label,
+    targets: cards.map(({ id }) => ({ kind: 'card', id })),
+  });
+  return {
+    kind: 'discard',
+    happened: `You discarded ${lost}${ids.length > 1 ? `, out of ${ids.length} cards` : ''}.`,
+    instead: `Discard ${better}.`,
+    why: `${lost} is one to hold on to: ${whyKeep(before, me, mistake.id)}. As for ${better}: ${uncapitalize(whyDiscard(apart, ids.length))}`,
+    weight: gap,
+    test: {
+      position: before,
+      yours: asAnswer(gone, `Discard ${lost}`),
+      better: asAnswer(coach, `Discard ${better}`),
+    },
+  };
+}
+const uncapitalize = (text: string) => text.replace(/^\w/, (letter) => letter.toLowerCase());
 
 // ---- Lands and mana ----
 
@@ -165,7 +216,7 @@ function noteLand({ before, me }: Move): NewMoment | null {
     kind: 'land',
     happened: 'You ended your turn without playing a land.',
     instead: `${describe(before, best.action)}.`,
-    why: 'Every land you miss makes each later turn smaller too.',
+    why: explainPlay(before, me, best.action).join(' '),
     weight: 12 - lands,
     test: { position: before, yours: PASS, better: best.action },
   };
@@ -196,7 +247,7 @@ function noteUnspentMana({ before, me }: Move): NewMoment | null {
     kind: 'mana',
     happened: `You ended your turn with ${mana} mana unspent.`,
     instead: `${describe(before, best.action)}.`,
-    why: best.why,
+    why: explainPlay(before, me, best.action).slice(0, 3).join(' '),
     weight: best.score,
     test: { position: before, yours: PASS, better: best.action },
   };
@@ -206,7 +257,8 @@ function noteUnspentMana({ before, me }: Move): NewMoment | null {
 function updateWish(wish: Wish | null, { before, after, me }: Move): Wish | null {
   const best = bestSpell(before, me);
   if (!best || best.action.type !== 'cast' || (wish && wish.score >= best.score)) return wish;
-  const { action, score, why } = best;
+  const { action, score } = best;
+  const why = explainPlay(before, me, action).slice(0, 3).join(' ');
   const stillHeld = (id: number) => after.cards[id]?.zone === before.cards[id].zone;
   const used = rankActions(before, me).find(({ action }) => action.type === 'cast' && !stillHeld(action.id));
   return {
@@ -231,9 +283,9 @@ function noteWish(wish: Wish | null, { before, me }: Move): NewMoment | null {
   if (gap < WORTH_MENTIONING) return null;
   return {
     kind: 'choice',
-    happened: `You cast ${nameOf(wish.position, wish.yours.id)}.`,
-    instead: `${wish.label} instead.`,
-    why: wish.why,
+    happened: `You cast ${nameOf(wish.position, wish.yours.id)} with your mana.`,
+    instead: `${wish.label} first.`,
+    why: `${wish.why} ${nick(wish.position, wish.yours.id)} could wait: ${uncapitalize(whatItDoes(wish.position, wish.position.cards[wish.yours.id], 1)) || 'it changes less right away.'}`,
     weight: gap,
     test: { position: wish.position, yours: wish.yours, better: wish.better },
   };
@@ -304,7 +356,7 @@ function noteAttack(game: Game, me: number, move?: Action): NewMoment | null {
         game,
         plan.map(({ id }) => id),
       )}.`,
-      why: missed[0].why,
+      why: explainAttack(game, me, plan).why,
       weight: damage * 1.2,
       test,
     };
@@ -319,7 +371,10 @@ function noteAttack(game: Game, me: number, move?: Action): NewMoment | null {
           plan.map(({ id }) => id),
         )}.`
       : 'Stay home that turn.',
-    why: 'A creature you keep can block now and attack later, when the way is clear.',
+    why: `${explainAttack(game, me, plan)
+      .others.map(({ label, why }) => `${label.replace(' stays home', '')}: ${why}.`)
+      .slice(0, 2)
+      .join(' ')} A creature you keep can block now and attack later, when the way is clear.`.trim(),
     weight: sum(risky, (id) => powerOf(game, id)) + 2,
     test,
   };
@@ -370,7 +425,7 @@ function noteBlocks(game: Game, me: number, move?: Action): NewMoment | null {
       missed.map(({ attacker }) => attacker),
     )} through unblocked.`,
     instead: `Block ${blocks.join(', and ')}.`,
-    why: missed[0].why,
+    why: explainBlocks(game, me, plan).why,
     weight: sum(missed, ({ attacker }) => powerOf(game, attacker)) + (isDeadly ? 30 : 0),
     test: {
       position: game,
@@ -483,6 +538,10 @@ export function habitsToBuild(moments: Moment[]): string[] {
     habits.push('Attack more often. If nothing can block a creature, it should usually be attacking.');
   if (count('risky') >= 2)
     habits.push('Before you attack, look at each untapped creature across the table that could block.');
+  if (count('discard') >= 2)
+    habits.push(
+      'Before you discard, ask of each card: how soon could I cast it, and could it win me the game?',
+    );
   if (count('block') >= 2)
     habits.push('Block when your creature survives or trades up. Your life total is not free.');
   return habits.slice(0, 2);

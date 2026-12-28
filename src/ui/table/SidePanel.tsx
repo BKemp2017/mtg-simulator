@@ -4,6 +4,7 @@ import type { Coaching } from '../prefs.ts';
 import { COACHING } from '../prefs.ts';
 import { GameLog } from './GameLog.tsx';
 import { LookAheadResults } from './LookAheadResults.tsx';
+import { OtherOptions } from './OtherOptions.tsx';
 import { PromptBox } from './PromptBox.tsx';
 import { useTable } from './TableContext.ts';
 import type { Speed } from './useGame.ts';
@@ -113,6 +114,7 @@ function Hints() {
               <b>{hint.answer}</b> {hint.why}
             </p>
           )}
+          {level === 'answer' && <OtherOptions others={hint.others} />}
         </div>
       )}
       {lookAhead && <LookAheadResults lookAhead={lookAhead} suggested={hint?.answer.replace(/\.$/, '')} />}

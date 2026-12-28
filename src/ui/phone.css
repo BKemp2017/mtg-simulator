@@ -629,6 +629,9 @@
   .phone .zoom .ci {
     width: min(100%, 44dvh);
   }
+  .phone .sheet header p {
+    max-height: none;
+  }
   .phone .sheet .grid.pick {
     grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
     max-height: 62dvh;

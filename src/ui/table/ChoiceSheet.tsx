@@ -4,7 +4,11 @@ import { answer } from '../../engine/game.ts';
 import { sameTarget } from '../../engine/state.ts';
 import type { Prompt, Target } from '../../engine/types.ts';
 import { CardImage } from '../Card.tsx';
+import { OtherOptions } from './OtherOptions.tsx';
 import { classes, useTable } from './TableContext.ts';
+
+/** A long hint can end up below the edge of a phone's screen. */
+const showWhole = (box: HTMLElement | null) => box?.scrollIntoView({ block: 'nearest' });
 
 export function ChoiceSheet({ prompt }: { prompt: Prompt }) {
   const { hints, goBack } = useTable();
@@ -41,11 +45,22 @@ export function ChoiceSheet({ prompt }: { prompt: Prompt }) {
             <Choice key={target.id} target={target} isMulligan={isMulligan} />
           ))}
         </div>
+        {hint && (
+          <div className="hintbox" key={level} ref={showWhole}>
+            {level === 'nudge' ? (
+              <p>{hint.nudge}</p>
+            ) : (
+              <>
+                <p>
+                  <b>{hint.answer}</b> {hint.why}
+                </p>
+                <OtherOptions others={hint.others} />
+              </>
+            )}
+          </div>
+        )}
         <div className="rowbtns">
           {isMulligan ? <MulliganButtons /> : <ConfirmButton prompt={prompt} />}
-          {hint && (
-            <span className="inhint">{level === 'nudge' ? hint.nudge : `${hint.answer} ${hint.why}`}</span>
-          )}
           {hints.available && hints.canShowMore && (
             <button className="btn hintb" onClick={hints.showMore}>
               {level === 'none' ? 'Hint' : 'Show me'}

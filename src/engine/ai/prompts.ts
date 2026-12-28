@@ -1,6 +1,7 @@
 // Answers the questions the game asks: targets, discards, mulligans, modes.
 import { countLands, faceOf, isType, manaValueOf, nameOf, permanents, statsOf } from '../state.ts';
 import type { Answer, Game, Prompt, Target } from '../types.ts';
+import { rankDiscards, unlockedBy, worthOf } from './worth.ts';
 import { boardThreat, cardValue, totalWorth, weakensCreature } from './values.ts';
 
 export function pickAnswer(game: Game, prompt: Prompt): Answer {
@@ -20,11 +21,16 @@ export function pickAnswer(game: Game, prompt: Prompt): Answer {
     case 'manual':
       return {};
     case 'yesno':
-      return { yes: prompt.op !== 'shock' || game.players[me].life > 12 };
+      return { yes: prompt.op !== 'shock' || shouldPayLife(game, me, prompt) };
     case 'mode':
       return { mode: bestMode(game, prompt) };
     case 'scry':
       return { targets: options.filter((option) => isDeadDraw(game, me, option.id)) };
+  }
+  if (prompt.intent === 'lose' && isFromHand(game, prompt)) {
+    const ids = options.map(({ id }) => id);
+    const ranked = rankDiscards(game, me, ids, prompt.op === 'connive');
+    return { targets: ranked.slice(0, prompt.min).map(({ id }) => ({ kind: 'card', id })) };
   }
   if (prompt.intent === 'lose') {
     const worth = (option: Target) => keepValue(game, me, option.id);
@@ -40,6 +46,16 @@ export function pickAnswer(game: Game, prompt: Prompt): Answer {
     return { targets: [...options].sort((a, b) => worth(b) - worth(a)).slice(0, prompt.max) };
   }
   return { targets: bestTargets(game, prompt, options) };
+}
+
+/** Is this about giving up cards in your hand? */
+export const isFromHand = (game: Game, { options }: Prompt) =>
+  !!options?.length && options.every(({ kind, id }) => kind === 'card' && game.cards[id].zone === 'hand');
+
+/** Two life for a land that's ready now is only worth it if you'd use the mana this turn. */
+function shouldPayLife(game: Game, me: number, { source }: Prompt): boolean {
+  if (game.players[me].life <= 12) return false;
+  return game.active !== me || unlockedBy(game, me, game.cards[source!]).length > 0;
 }
 
 function bestTargets(game: Game, prompt: Prompt, options: Target[]): Target[] {
@@ -109,20 +125,12 @@ function scoreCard(game: Game, prompt: Prompt, id: number): number {
 const isHarmfulAura = (game: Game, prompt: Prompt) =>
   prompt.source !== undefined && weakensCreature(faceOf(game.cards[prompt.source]).script.statics);
 
-/** How much I'd like to hold on to a card, when something has to go. */
+/** How much I'd like to hold on to a card, when something has to go or one can be found. */
 function keepValue(game: Game, me: number, id: number): number {
   const card = game.cards[id];
-  const lands = countLands(game, me);
-  if (isType(card, 'Land')) {
-    const inHand = game.players[me].hand.filter((other) => isType(game.cards[other], 'Land')).length;
-    return lands + inHand < 6 ? 9 - lands * 0.5 : 2;
-  }
-  const manaValue = manaValueOf(card);
-  // Discarding it is how you get to cast it for less.
-  if (card.zone === 'hand' && faceOf(card).script.mayhem) return 1;
-  const tooExpensive = manaValue > lands + 4 ? 3 : 0;
-  const inPlay = card.zone === 'battlefield' ? cardValue(game, card) : 0;
-  return Math.min(manaValue, 7) * 0.8 + 2 - tooExpensive + inPlay;
+  if (card.zone !== 'battlefield') return worthOf(game, me, id).value;
+  if (isType(card, 'Land')) return 9 - countLands(game, me) * 0.5;
+  return cardValue(game, card) + Math.min(manaValueOf(card), 7) * 0.8;
 }
 
 /** While scrying: would drawing this do nothing for the next few turns? */

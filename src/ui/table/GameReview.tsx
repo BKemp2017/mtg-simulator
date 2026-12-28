@@ -6,7 +6,9 @@ import { ME } from './useGame.ts';
 import type { CheckedMoment } from './useReview.ts';
 import { useReview } from './useReview.ts';
 
-const MOST_TIPS = 3;
+const MOST_TIPS = 4;
+/** Discarding a card this much better than the alternative. */
+const BIG_LOSS = 5;
 
 interface GameReviewProps {
   record: GameRecord;
@@ -20,10 +22,15 @@ export function GameReview({ record, canReplay, replay }: GameReviewProps) {
   const { turns, damage, missedLands, unspent, worst } = summarize(record, game, ME);
   const waitingFor = checked.filter(({ check }) => check === undefined).length;
   // Tips the look-ahead disagreed with aren't tips. They're good calls you made.
-  const tips = checked.filter(({ check }) => check === null || check?.verdict === 'better');
+  // A few quick turns can't show what a strong card is worth over a whole game, so a big one still counts.
+  const isLongGame = ({ moment, check }: CheckedMoment) =>
+    moment.kind === 'discard' && moment.weight >= BIG_LOSS && check?.verdict === 'same';
+  const tips = checked.filter(
+    (tip) => tip.check === null || tip.check?.verdict === 'better' || isLongGame(tip),
+  );
   const goodCalls = checked.filter(({ check }) => check?.verdict === 'yoursWasBetter');
   // A habit only counts the moments that held up.
-  const dismissed = checked.filter(({ check }) => check && check.verdict !== 'better');
+  const dismissed = checked.filter((tip) => tip.check && !tips.includes(tip));
   const habits = habitsToBuild(
     record.moments.filter((moment) => !dismissed.some((other) => other.moment === moment)),
   );
@@ -53,6 +60,7 @@ export function GameReview({ record, canReplay, replay }: GameReviewProps) {
             <Tip
               key={tip.moment.id}
               tip={tip}
+              turnsAfter={record.turns.filter(({ turn }) => turn > tip.moment.turn).length}
               replay={canReplay(tip.moment) ? () => replay(tip.moment) : undefined}
             />
           ))}
@@ -87,15 +95,27 @@ const Stat = ({ label, value }: { label: string; value: number }) => (
   </div>
 );
 
-function Tip({ tip: { moment, check }, replay }: { tip: CheckedMoment; replay?: () => void }) {
+interface TipProps {
+  tip: CheckedMoment;
+  /** How many more turns you got in this game. */
+  turnsAfter: number;
+  replay?: () => void;
+}
+
+function Tip({ tip: { moment, check }, turnsAfter, replay }: TipProps) {
   const effect = check && describeEffect(check);
+  const lasts = ['mana', 'land', 'choice', 'discard'].includes(moment.kind) && turnsAfter >= 2;
   return (
     <li>
       <span>
-        <b>Turn {moment.turn}.</b> {moment.happened}
+        <b>{moment.turn ? `Turn ${moment.turn}.` : 'Before the first turn.'}</b> {moment.happened}
       </span>
       <span>
-        <b>Better:</b> {moment.instead} {moment.why}
+        <b>Better:</b> {moment.instead}
+      </span>
+      <span>
+        <b>Why:</b> {moment.why}
+        {lasts && ` You had ${turnsAfter} more turns after this one to get value out of it.`}
       </span>
       {effect && <span className="effect">{effect}</span>}
       {replay && (
@@ -110,7 +130,9 @@ function Tip({ tip: { moment, check }, replay }: { tip: CheckedMoment; replay?: 
 /** Differences smaller than this are too small to mention. */
 const NOTICEABLE = { wins: 5, sooner: 0.3, damage: 1, life: 1.5 };
 
-function describeEffect({ wins, sooner, damage, life }: Check): string {
+function describeEffect({ verdict, wins, sooner, damage, life }: Check): string {
+  if (verdict === 'same')
+    return 'In quick test games it came out about even over the next few turns, so this one is about the long game.';
   const effects: string[] = [];
   if (wins >= NOTICEABLE.wins) effects.push(`won within a few turns ${Math.round(wins)}% more often`);
   if (sooner >= NOTICEABLE.sooner)

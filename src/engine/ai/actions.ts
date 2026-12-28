@@ -3,6 +3,7 @@ import { costValue, getDef } from '../cards.ts';
 import {
   abilitiesOf,
   activate,
+  answer,
   canActivate,
   canCast,
   canPlayLand,
@@ -27,6 +28,8 @@ export type Action =
   | { type: 'cast'; id: number; face: number; x: number; overload?: boolean }
   | { type: 'use'; id: number; ability: number; x: number }
   | { type: 'pass' }
+  /** Answers a question from the game, such as what to discard. */
+  | { type: 'answer'; label: string; targets: Target[] }
   | { type: 'attack'; label: string; attacks: { id: number; def: Target }[] }
   | { type: 'block'; label: string; blocks: { blocker: number; attacker: number }[] };
 
@@ -40,6 +43,7 @@ export function describe(game: Game, action: Action): string {
   switch (action.type) {
     case 'attack':
     case 'block':
+    case 'answer':
       return action.label;
     case 'land':
       return `Play ${getDef(game.cards[action.id].def).faces[action.face].name}`;
@@ -76,6 +80,9 @@ export function doAction(game: Game, playerId: number, action: Action): Verdict 
       break;
     case 'pass':
       endMainPhase(game);
+      break;
+    case 'answer':
+      answer(game, { targets: action.targets });
       break;
   }
   return { ok: true };
