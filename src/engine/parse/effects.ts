@@ -3,6 +3,7 @@ import type { Effect, Reference, TargetSpec } from '../types.ts';
 import type { Context } from './amounts.ts';
 import { clauseOf } from './clauses.ts';
 import { parseFilter } from './filters.ts';
+import { readWholeText } from './wholeText.ts';
 import { addToCastNow, addToExile, isAboutSuspend, readSuspendTarget } from './exile.ts';
 import { NUMBER, capitalize, pattern, readKeywords, toCount } from './words.ts';
 
@@ -103,6 +104,8 @@ export interface ParsedEffects {
  * If later sentences depend on it, the whole text does.
  */
 export function parseEffects(text: string, trigger = false, it: Reference = 'self'): ParsedEffects {
+  const whole = readWholeText(text);
+  if (whole) return { effects: whole, ready: true };
   const modal = readModes(text, trigger, it);
   if (modal) return modal;
 

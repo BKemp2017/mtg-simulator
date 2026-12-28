@@ -49,6 +49,10 @@ const freshState = () => ({
   tempTypes: undefined,
   returnTo: undefined,
   attached: null,
+  attachedPlayer: undefined,
+  entering: undefined,
+  level: undefined,
+  exiledWith: undefined,
   attacking: null,
   blocking: null,
   blocked: false,
@@ -124,6 +128,12 @@ export function move(game: Game, id: number, to: Zone, options: MoveOptions = {}
     card.zone = 'gone'; // 704.5d: tokens only exist on the battlefield
     return;
   }
+  if (card.printed) {
+    card.def = card.printed; // it stops being a copy
+    card.printed = undefined;
+    card.face = 0;
+  }
+  if (wasInPlay) forgetExiled(game, id);
   reset(card);
   card.zone = to;
   const isDraw = from === 'library' && to === 'hand';
@@ -141,6 +151,13 @@ export function move(game: Game, id: number, to: Zone, options: MoveOptions = {}
 /** 903.9: from these zones, the owner may put their commander in the command zone instead. */
 const isCommanderChoice = (zone: Zone) => ['graveyard', 'exile', 'hand', 'library'].includes(zone);
 
+/** If it comes back, it's a new object that hasn't exiled anything. */
+function forgetExiled(game: Game, id: number) {
+  for (const player of game.players)
+    for (const other of player.exile)
+      if (game.cards[other].exiledWith === id) game.cards[other].exiledWith = undefined;
+}
+
 /** Equipment falls off when its creature leaves. Auras are cleaned up by the state checks. */
 function detachFrom(game: Game, id: number) {
   for (const card of permanents(game))
@@ -156,17 +173,27 @@ function enterBattlefield(game: Game, card: Card, options: MoveOptions, from: Zo
   const player = game.players[card.controller];
   player.battlefield.push(card.id);
   player.entered = [...(player.entered ?? []), card.id];
+  card.entering = { from, tapped: options.tapped };
+  // A copy has to know what it is first. The state checks ask.
+  if (!faceOf(card).script.entersAs) finishEntering(game, card);
+  game.version++;
+}
+
+/** Everything that happens because of what a card is, once that's certain. */
+export function finishEntering(game: Game, card: Card) {
+  const { from, tapped } = card.entering!;
+  card.entering = undefined;
   game.version++;
   const { loyalty, script } = faceOf(card);
   const { shock, counters, chooseType } = script.enters;
   if (chooseType) card.askType = true; // the state checks ask
-  card.tapped = !!options.tapped || entersTapped(game, card);
+  card.tapped = !!tapped || entersTapped(game, card);
   if (shock && !card.tapped) {
     // Tapped for now. The state checks ask whether to pay life for it.
     card.tapped = true;
     card.shockLife = shock;
   }
-  if (loyalty) card.counters.loyalty = loyalty;
+  if (loyalty) card.counters.loyalty = loyalty + (card.counters.loyalty ?? 0);
   if (counters)
     card.counters[counters.kind] =
       (card.counters[counters.kind] ?? 0) + amountOf(game, counters.amount, card.controller, card);

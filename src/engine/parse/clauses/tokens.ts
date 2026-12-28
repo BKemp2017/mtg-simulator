@@ -8,7 +8,7 @@ import { COLORS_BY_NAME, NUMBER, capitalize, fixed, pattern, readKeywords, readN
 import type { ClauseRule } from './rules.ts';
 import { action, whole } from './rules.ts';
 
-const artifactToken = (name: string): TokenSpec => ({
+export const artifactToken = (name: string): TokenSpec => ({
   name,
   colors: [],
   types: ['Artifact'],

@@ -4,6 +4,7 @@ import { planMana } from '../mana.ts';
 import { creatureTypesOf, faceOf, isType, statics } from '../state.ts';
 import type { Activated, Card, Game } from '../types.ts';
 import { canPayExtras, crewFor, manaCostOf } from './costs.ts';
+import { exiledWith } from './effects/special.ts';
 import { usableElsewhere, wayToPlay } from './playFrom.ts';
 import { hasTargets, legalTargets } from './targets.ts';
 
@@ -53,7 +54,14 @@ export function canPlayLand(game: Game, playerId: number, id: number, face = 0):
   return { ok: true };
 }
 
-export function canCast(game: Game, playerId: number, id: number, face = 0, x = 0): Verdict {
+export function canCast(
+  game: Game,
+  playerId: number,
+  id: number,
+  face = 0,
+  x = 0,
+  overload = false,
+): Verdict {
   const card = game.cards[id];
   const cardFace = getDef(card.def).faces[face];
   if (!cardFace || cardFace.types.includes('Land')) return refuse('Lands are played, not cast.');
@@ -71,10 +79,12 @@ export function canCast(game: Game, playerId: number, id: number, face = 0, x = 
     return refuse(
       `${cardFace.types.at(-1)}s can only be cast in your main phase with nothing else happening.`,
     );
-  if (!planMana(game, playerId, manaCostOf(game, playerId, card, face), x, undefined, { cast: card }))
+  if (overload && !cardFace.script.overload) return refuse("It doesn't have overload.");
+  const cost = manaCostOf(game, playerId, card, face, overload);
+  if (!planMana(game, playerId, cost, x, undefined, { cast: card }))
     return refuse(
       `Not enough mana, or not the right colors. It costs ${
-        manaCostOf(game, playerId, card, face)
+        cost
           .filter((symbol) => symbol !== '0')
           .map((symbol) => `{${symbol}}`)
           .join('') || '{0}'
@@ -89,7 +99,7 @@ export function canCast(game: Game, playerId: number, id: number, face = 0, x = 
     return refuse("There's nothing it can enchant.");
   if (
     (cardFace.types.includes('Instant') || cardFace.types.includes('Sorcery')) &&
-    !hasTargets(game, cardFace.script.spell, playerId, id)
+    !hasTargets(game, overload ? cardFace.script.overload!.effects : cardFace.script.spell, playerId, id)
   )
     return refuse('There are no legal targets for it.');
   return { ok: true };
@@ -111,6 +121,13 @@ export function canActivate(game: Game, playerId: number, id: number, i: number,
     return refuse('That ability works only in your main phase.');
   if (ability.yourTurnOnly && game.active !== playerId)
     return refuse('That works only during your own turn.');
+  if ((ability.level ?? 1) > (card.level ?? 1)) return refuse(`It has to be level ${ability.level} first.`);
+  const [effect] = ability.effects;
+  if (effect?.op === 'levelUp' && (card.level ?? 1) >= effect.level)
+    return refuse('It already has that level.');
+  if (ability.ifAttacking && !card.attacking) return refuse("That works only while it's attacking.");
+  if (effect?.op === 'cashIn' && !exiledWith(game, id).length)
+    return refuse("It hasn't exiled a card yet. It can when you discard one.");
   if (ability.onceEver && card.spentAbilities?.includes(i)) return refuse('This can only be used once.');
   if (
     ability.oncePerTurn &&
@@ -158,10 +175,24 @@ function canGiveFlash(game: Game, playerId: number): boolean {
   });
 }
 
+/** Creatures attacking right now that you could use for something you can't do at any other time. */
+export const attackAbilities = (game: Game, playerId: number): number[] =>
+  game.players[playerId].battlefield.filter((id) => {
+    const card = game.cards[id];
+    if (!card.attacking || card.tapped === undefined) return false;
+    return faceOf(card).script.activated.some(
+      ({ ifAttacking, cost }) =>
+        ifAttacking &&
+        canPayExtras(game, playerId, cost, card) &&
+        !!planMana(game, playerId, cost.mana, 0, undefined, { use: card }),
+    );
+  });
+
 export function instantsReady(game: Game, playerId: number): boolean {
   const ids = [...game.players[playerId].hand, ...usableElsewhere(game, playerId)];
   // As a turn ends is the time to use something like Progenitor's Icon. Asking any more often is a nuisance.
   if (game.phase === 'end' && !game.stack.length && canGiveFlash(game, playerId)) return true;
+  if (game.phase === 'tricks' && !game.stack.length && attackAbilities(game, playerId).length) return true;
   return ids.some((id) => {
     const card = game.cards[id];
     const face = faceOf(card);

@@ -8,6 +8,7 @@ import { fireTriggers } from '../triggers.ts';
 import { changeControl, createCopy, createToken, move, putInGraveyard } from '../zones.ts';
 import { insertEffects } from './insert.ts';
 import type { EffectOf, EffectRun } from './run.ts';
+import { attachToPlayer } from './special.ts';
 import { affectedCards, plural, resolveAmount } from './run.ts';
 
 /** Which card is dealing the damage. Usually the source, but "it deals damage" can mean another card. */
@@ -165,7 +166,7 @@ export function makeTokens(run: EffectRun, effect: EffectOf<'token'>) {
 /** What to copy. A card that already left is copied as it last was. */
 function cardsToCopy({ game, item, targets, source }: EffectRun, of: Selector): Card[] {
   if (of.sel === 'target') return (targets ?? []).map((target) => game.cards[target.id]);
-  if (of.sel === 'all') return [];
+  if (of.sel !== 'ref') return [];
   const ids: Record<Reference, number | null | undefined> = {
     self: source.id,
     attached: source.attached,
@@ -255,9 +256,12 @@ export function fight(run: EffectRun, effect: EffectOf<'fight'>) {
 }
 
 export function attach(run: EffectRun, effect: EffectOf<'attach'>) {
-  const { game, item, source, name } = run;
+  const { game, item, source, name, targets } = run;
+  const player = targets?.find((target) => target.kind === 'player');
+  if (player) return attachToPlayer({ ...run, player: game.players[player.id] });
   for (const card of affectedCards(run, effect.to)) {
     source.attached = card.id;
+    source.attachedPlayer = undefined;
     say(game, item.controller, `attaches ${name} to ${nameOf(game, card.id)}.`, item.card);
   }
 }

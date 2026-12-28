@@ -123,7 +123,10 @@ export function Table({ setup, saved, onBack, onTitle, onExit, onAgain }: TableP
   };
   const isPlayable = (id: number) => {
     const sides = getDef(game.cards[id].def).layout === 'modal_dfc' ? [0, 1] : [0];
-    return sides.some((side) => canPlayLand(game, ME, id, side).ok || canCast(game, ME, id, side).ok);
+    return (
+      sides.some((side) => canPlayLand(game, ME, id, side).ok || canCast(game, ME, id, side).ok) ||
+      canCast(game, ME, id, 0, 0, true).ok
+    );
   };
   const cardActions = useCardActions({
     game,

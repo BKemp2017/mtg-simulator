@@ -42,6 +42,7 @@ export function exileCause(run: EffectRun) {
   if (card?.zone !== 'graveyard') return;
   say(game, item.controller, `exiles ${nameOf(game, card.id)} from the graveyard.`, card.id);
   exileCard(run, card.id);
+  if (item.exiled?.includes(card.id)) card.exiledWith = item.card;
 }
 
 export function searchToExile(run: EffectRun): Outcome {

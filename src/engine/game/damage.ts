@@ -2,6 +2,7 @@
 import { faceOf, hasKeyword, isType, nameOf, statsOf } from '../state.ts';
 import type { Card, Game, Player, Target } from '../types.ts';
 import { say } from './log.ts';
+import { crown } from './monarch.ts';
 import { fireTriggers } from './triggers.ts';
 import { mill } from './zones.ts';
 
@@ -45,6 +46,8 @@ function damagePlayer(game: Game, source: Card, player: Player, amount: number, 
     if (combat && source.commander)
       player.commanderDamage[source.id] = (player.commanderDamage[source.id] ?? 0) + amount;
   }
+  if (combat && game.monarch === player.id && isType(source, 'Creature'))
+    crown(game, source.controller, source.id);
   fireTriggers(game, 'damagesPlayer', { card: source, player: player.id, combat });
   return true;
 }

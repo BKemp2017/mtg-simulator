@@ -8,6 +8,8 @@ interface GameEvent {
   lastKnown?: LastKnown;
   def?: Target;
   combat?: boolean;
+  /** The other side of an attack. */
+  by?: number;
   /** Where the card came from. */
   from?: Zone;
   /** How many counters of a kind it had, and has now. */
@@ -41,6 +43,11 @@ function triggerApplies(game: Game, card: Card, trigger: Trigger, event: GameEve
     if (trigger.turn === 'you' && event.player !== card.controller) return false;
     if (trigger.turn === 'opponent' && event.player === card.controller) return false;
   }
+  if ((trigger.level ?? 1) > (card.level ?? 1)) return false;
+  if (trigger.on === 'attacksEnchanted')
+    return event.by === card.controller && event.player === card.attachedPlayer;
+  if (trigger.on === 'playerAttacksYou') return event.by === card.controller;
+  if (trigger.toOpponent && event.player === card.controller) return false;
   if (trigger.on === 'youAttack' && event.player !== card.controller) return false;
   if (trigger.on === 'sacrificed' && event.player !== card.controller) return false;
   if (trigger.combatOnly && !event.combat) return false;

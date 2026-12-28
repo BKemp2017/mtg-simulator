@@ -94,12 +94,15 @@ const HARM = new Set([
   'counter',
   'goad',
   'noBlocks',
+  'shuffleAway',
+  'loseUnlessDiscard',
 ]);
 
 export const isHarmful = (effect: Effect): boolean =>
   HARM.has(effect.op) ||
   (effect.op === 'forEachOpponent' && effect.effects.some(isHarmful)) ||
   (effect.op === 'suspend' && !!effect.spec?.filter) ||
+  (effect.op === 'attach' && effect.to.sel === 'target' && !!effect.to.spec.players) ||
   (effect.op === 'pump' &&
     (!!effect.negative?.[1] ||
       effect.keywords.includes('cantblock') ||
@@ -207,6 +210,7 @@ export function refTargets(game: Game, item: StackItem, selector: Selector, inde
   const stillHere = (target: Target) =>
     target.kind !== 'card' || game.cards[target.id].zone === 'battlefield';
   if (selector.sel === 'target') return (item.targets[index] ?? []).filter(stillHere);
+  if (selector.sel === 'these') return asTargets(selector.ids).filter(stillHere);
   if (selector.sel === 'all')
     return asTargets(
       permanents(game)

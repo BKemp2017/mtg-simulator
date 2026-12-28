@@ -53,9 +53,10 @@ export function extraCombat(run: EffectRun) {
   say(run.game, run.item.controller, 'gets an additional combat phase.');
 }
 
-export function extraTurn(run: EffectRun) {
-  run.game.extraTurns++;
-  say(run.game, run.item.controller, 'will take an extra turn.');
+export function extraTurn({ game, player }: EffectRun, { count }: EffectOf<'extraTurn'>) {
+  if (player.seat === 'dummy' || player.seat === 'horde') return;
+  game.extraTurnsFor = [...(game.extraTurnsFor ?? []), ...Array<number>(count).fill(player.id)];
+  say(game, player.id, `will take ${count === 1 ? 'an extra turn' : `${count} extra turns`} after this one.`);
 }
 
 export function winGame(run: EffectRun) {

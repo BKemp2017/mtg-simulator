@@ -32,7 +32,17 @@ export function parseScript(name: string, typeLine: string, text: string): Scrip
   const spellText: string[] = [];
   if (/^Battle\b/.test(typeLine)) script.unread.push('Battles can be attacked, and flip over when defeated.');
 
+  let level = 1;
   for (const raw of splitLines(useTilde(name, typeLine, text))) {
+    const next = typeLine.includes('Class') && raw.match(CLASS_LEVEL);
+    if (next) {
+      level = readLevel(next, script);
+      continue;
+    }
+    if (level > 1) {
+      readAtLevel(name, typeLine, raw, level, script);
+      continue;
+    }
     noteLimits(raw, script);
     if (HAS_ITS_OWN_RULES.test(raw)) {
       script.unread.push(raw);
@@ -45,9 +55,49 @@ export function parseScript(name: string, typeLine: string, text: string): Scrip
     else script.unread.push(raw);
   }
   script.spell = spellText.flatMap((line) => parseEffects(line).effects);
+  readOverload(spellText, script);
   addBasicLandMana(typeLine, script);
   addKeywordTriggers(script);
   return script;
+}
+
+// ---- Classes ----
+
+const CLASS_LEVEL = /^((?:\{[^}]+\})+): Level (\d+)$/;
+
+/** "{1}{R}: Level 2" */
+function readLevel([raw, price, number]: RegExpMatchArray, script: Script): number {
+  const level = +number;
+  script.topLevel = level;
+  script.activated.push({
+    text: raw,
+    label: `Level ${level}`,
+    cost: { mana: symbols(price) },
+    sorcerySpeed: true,
+    level: level - 1,
+    effects: [{ op: 'levelUp', level }],
+  });
+  return level;
+}
+
+/** The lines under a level only work once the Class has reached it. */
+function readAtLevel(name: string, typeLine: string, line: string, level: number, script: Script) {
+  const part = parseScript(name, typeLine.replace('Class', ''), line);
+  for (const kind of ['triggers', 'activated', 'statics'] as const)
+    script[kind].push(...(part[kind].map((ability) => ({ ...ability, level })) as never[]));
+  script.unread.push(...part.unread);
+  // Nothing else can wait for a level.
+  if (part.mana.length || part.keywords.length) script.unread.push(line);
+}
+
+/** Overload changes "target" to "each". */
+function readOverload(spellText: string[], script: Script) {
+  if (!script.overload) return;
+  const parsed = spellText.map((line) => parseEffects(line.replace(/\btarget\b/gi, 'each')));
+  script.overload.effects = parsed.flatMap(({ effects }) => effects);
+  if (parsed.every(({ ready }) => ready)) return;
+  script.overload = undefined;
+  script.unread.push('Overload');
 }
 
 // ---- Getting the text ready ----
@@ -168,7 +218,12 @@ const readKeywordLine: LineReader = ({ line, script }) => {
 const readEnchant: LineReader = ({ raw, line, typeLine, script }) => {
   const what = line.match(/^Enchant (.+)$/i)?.[1];
   if (!what || !typeLine.includes('Aura')) return false;
-  const filter = what === 'player' ? null : parseFilter(what);
+  const whom = what.match(/^(player|opponent)$/i)?.[1].toLowerCase();
+  if (whom) {
+    script.enchant = { players: whom === 'player' ? 'any' : 'opponent', min: 1, max: 1 };
+    return true;
+  }
+  const filter = parseFilter(what);
   if (filter) script.enchant = { filter, min: 1, max: 1 };
   else script.unread.push(raw);
   return true;
@@ -250,6 +305,19 @@ const readCrew: LineReader = ({ raw, line, script }) => {
     cost: { mana: [] },
     effects: [{ op: 'crew', amount: +power }],
   });
+  return true;
+};
+
+const readConvoke: LineReader = ({ line, script }) => {
+  if (!/^Convoke$/i.test(line)) return false;
+  script.convoke = true;
+  return true;
+};
+
+const readOverloadCost: LineReader = ({ line, script }) => {
+  const price = line.match(/^Overload ((?:\{[^}]+\})+)$/i)?.[1];
+  if (!price) return false;
+  script.overload = { cost: symbols(price), effects: [] };
   return true;
 };
 
@@ -361,7 +429,7 @@ const readActivated: LineReader = ({ raw, line, script }) => {
   if (!costText) return false;
   const cost = parseCost(costText);
   const body = text.replace(
-    /\s*Activate only (as a sorcery|once each turn|as a sorcery and only once each turn|during your turn(?=\.|$))\.?/gi,
+    /\s*Activate only (as a sorcery|once each turn|as a sorcery and only once each turn|during your turn(?=\.|$)|if ~ is attacking)\.?/gi,
     '',
   );
   if (!cost || /Activate (this ability )?only/i.test(body)) {
@@ -375,6 +443,7 @@ const readActivated: LineReader = ({ raw, line, script }) => {
     sorcerySpeed: /Activate only as a sorcery/i.test(text),
     oncePerTurn: /Activate only once each turn/i.test(text),
     ...(/Activate only during your turn/i.test(text) && { yourTurnOnly: true }),
+    ...(/Activate only if ~ is attacking/i.test(text) && { ifAttacking: true }),
     ...(/^(?:Exhaust|Power-up) — /.test(raw) && { onceEver: true }),
     effects,
     ...(effects.some(({ op }) => op === 'returnSelf') && { zone: 'graveyard' }),
@@ -398,6 +467,8 @@ const LINE_READERS: LineReader[] = [
   readGraveyardCost,
   readUnearth,
   readSuspend,
+  readConvoke,
+  readOverloadCost,
   readAlternativeCost,
   readTrigger,
   readExert,

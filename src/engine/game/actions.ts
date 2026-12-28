@@ -1,13 +1,17 @@
 // The things a player does on purpose: play a land, cast a spell, use an ability, move on.
 import { faceOf, nameOf } from '../state.ts';
-import type { Game } from '../types.ts';
+import { costValue } from '../cards.ts';
+import { convokers, planMana } from '../mana.ts';
+import type { Card, Game } from '../types.ts';
 import { crewFor, manaCostOf, payExtras, payMana } from './costs.ts';
 import { castSpell } from './casting.ts';
 import { wayToPlay } from './playFrom.ts';
 import type { Verdict } from './legality.ts';
 import { canActivate, canCast, canPlayLand } from './legality.ts';
 import { say } from './log.ts';
+import { ask } from './prompts.ts';
 import { pump } from './stack.ts';
+import { asTargets } from './targets.ts';
 import { fireTriggers, stackItem } from './triggers.ts';
 import { enterPhase } from './turns.ts';
 import { move } from './zones.ts';
@@ -33,18 +37,43 @@ export function cast(
   game: Game,
   playerId: number,
   id: number,
-  o: { face?: number; x?: number } = {},
+  o: { face?: number; x?: number; overload?: boolean } = {},
 ): Verdict {
-  const verdict = canCast(game, playerId, id, o.face, o.x);
+  const verdict = canCast(game, playerId, id, o.face, o.x, o.overload);
   if (!verdict.ok) return verdict;
   const card = game.cards[id];
   const face = o.face ?? 0;
-  const cost = manaCostOf(game, playerId, card, face);
+  const cost = manaCostOf(game, playerId, card, face, o.overload);
   const { exileAfter } = wayToPlay(game, playerId, card, face) ?? {};
   if (game.pending?.kind === 'respond') game.pending = null;
-  castSpell(game, playerId, card, { cost, face, x: o.x, exileAfter });
+  if (askForHelp(game, playerId, card, cost)) return { ok: true };
+  castSpell(game, playerId, card, { cost, face, x: o.x, exileAfter, overload: o.overload });
   pump(game);
   return { ok: true };
+}
+
+/** Convoke: you choose which creatures help. Returns false if there's nothing to choose. */
+function askForHelp(game: Game, playerId: number, card: Card, cost: string[]): boolean {
+  const { script, name } = faceOf(card);
+  const helpers = script.convoke ? convokers(game, playerId) : [];
+  if (!helpers.length || game.players[playerId].seat !== 'human') return false;
+  const withoutThem = !!planMana(game, playerId, cost, 0, undefined, { cast: card, helpers: [] });
+  const extra = script.spell.some(({ op }) => op === 'helpersConnive') ? ', and connives afterwards' : '';
+  ask(game, {
+    player: playerId,
+    kind: 'target',
+    title: `${name}: which creatures help pay?`,
+    text: `Each one you tap pays for {1} or one mana of its color${extra}. ${
+      withoutThem ? 'Choose none to use your mana.' : "You don't have enough mana without help."
+    }`,
+    source: card.id,
+    options: asTargets(helpers),
+    min: 0,
+    max: Math.min(helpers.length, costValue(cost)),
+    intent: 'help',
+    op: 'convoke',
+  });
+  return true;
 }
 
 export function activate(game: Game, playerId: number, id: number, i: number, x = 0): Verdict {

@@ -48,7 +48,11 @@ function board(game: Game): Board {
   const known = cache.get(game);
   if (known?.version === game.version) return known;
   const statics = permanents(game).flatMap((source) =>
-    faceOf(source).script.statics.map((ability) => ({ source, ability })),
+    source.entering
+      ? []
+      : faceOf(source)
+          .script.statics.filter(({ level = 1 }) => level <= (source.level ?? 1))
+          .map((ability) => ({ source, ability })),
   );
   const fresh: Board = { version: game.version, stats: new Map(), statics };
   cache.set(game, fresh);

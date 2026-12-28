@@ -254,7 +254,19 @@ export function effectWorth(game: Game, effect: Effect, me: number, sourceId: nu
     case 'win':
       return 500;
     case 'extraTurn':
-      return 12;
+      return 12 * effect.count;
+    case 'becomeMonarch':
+      return 5;
+    case 'shuffleAway':
+      return effect.to.sel === 'target' ? bestOf(game, me, (card) => !isType(card, 'Land')) - 2 : 0;
+    case 'loseUnlessDiscard':
+      return 1.4 * rivals.length;
+    case 'cashIn':
+      return 2.5;
+    case 'drawUpTo':
+      return 5;
+    case 'levelUp':
+      return 3.2 * (effect.level - 1);
     case 'extraCombat':
       return 5;
     case 'extraLand':

@@ -78,7 +78,7 @@ function PlayButtons({ card }: { card: Card }) {
   const { game, playCard } = useTable();
   const { faces, layout } = getDef(card.def);
   const sides = layout === 'modal_dfc' ? faces : faces.slice(0, 1);
-  return sides.map((face, side) => {
+  const buttons = sides.map((face, side) => {
     const isLand = face.types.includes('Land');
     const check = isLand ? canPlayLand : canCast;
     return (
@@ -87,6 +87,17 @@ function PlayButtons({ card }: { card: Card }) {
       </UseButton>
     );
   });
+  if (!faces[0].script.overload) return buttons;
+  return [
+    ...buttons,
+    <UseButton
+      key="overload"
+      verdict={canCast(game, ME, card.id, 0, 0, true)}
+      onClick={() => playCard(card.id, 0, true)}
+    >
+      Overload it, to hit everything <Pips cost={manaCostOf(game, ME, card, 0, true)} />
+    </UseButton>,
+  ];
 }
 
 /** One button per color this ability could make. */

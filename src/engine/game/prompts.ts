@@ -1,7 +1,10 @@
 // Questions the game asks a player, and what happens with the answer.
 import { nameOf } from '../state.ts';
 import type { Answer, Game, Player, Prompt } from '../types.ts';
-import { tapMana } from './costs.ts';
+import { castSpell } from './casting.ts';
+import { manaCostOf, tapMana } from './costs.ts';
+import { enterAs } from './entering.ts';
+import { wayToPlay } from './playFrom.ts';
 import { payShock } from './damage.ts';
 import { say } from './log.ts';
 import { shuffleLibrary } from './random.ts';
@@ -49,6 +52,8 @@ const BY_REASON: Record<string, AnswerHandler> = {
   commandZone: returnToCommandZone,
   shock: payForShockLand,
   creatureType: rememberType,
+  enterAs: chooseCopy,
+  convoke: castWithHelp,
   manaCost: payForMana,
   legend: keepOneLegend,
   cleanup: discardExtraCards,
@@ -81,6 +86,19 @@ function returnToCommandZone(game: Game, prompt: Prompt, reply: Answer) {
 
 function payForShockLand(game: Game, prompt: Prompt, reply: Answer) {
   if (reply.yes) payShock(game, game.cards[prompt.source!], prompt.amount ?? 2);
+}
+
+function chooseCopy(game: Game, prompt: Prompt, reply: Answer) {
+  enterAs(game, game.cards[prompt.source!], reply.targets?.[0]?.id);
+}
+
+/** The creatures that help pay have been chosen, so finish casting the spell. */
+function castWithHelp(game: Game, prompt: Prompt, reply: Answer) {
+  const card = game.cards[prompt.source!];
+  const cost = manaCostOf(game, prompt.player, card);
+  const { exileAfter } = wayToPlay(game, prompt.player, card) ?? {};
+  const helpers = (reply.targets ?? []).map((target) => target.id);
+  castSpell(game, prompt.player, card, { cost, exileAfter, helpers });
 }
 
 /** "As this enters, choose a creature type." */

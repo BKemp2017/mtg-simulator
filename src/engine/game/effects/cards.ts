@@ -1,5 +1,5 @@
 // Effects that move cards between zones: drawing, discarding, searching, returning.
-import { hasKeyword, isType, lastKnownOf, matches, nameOf, statsOf } from '../../state.ts';
+import { hasKeyword, isType, lastKnownOf, matches, nameOf, statics, statsOf } from '../../state.ts';
 import type { Card, Game } from '../../types.ts';
 import { payMana } from '../costs.ts';
 import { say } from '../log.ts';
@@ -89,7 +89,13 @@ export function connive(run: EffectRun, effect: EffectOf<'connive'>): Outcome {
   if (player.seat === 'dummy' || player.seat === 'horde') return;
   const amount = resolveAmount(run, effect.amount);
   if (amount <= 0) return;
-  if (!reply) drawCards(game, player.id, amount);
+  if (!reply) {
+    // Leader, Super-Genius: "instead you draw a card, then that creature connives".
+    const extra = statics(game).filter(
+      ({ source, ability }) => ability.kind === 'drawBeforeConnive' && source.controller === player.id,
+    );
+    drawCards(game, player.id, amount + extra.length);
+  }
   const count = Math.min(amount, player.hand.length);
   if (!reply && player.hand.length > count) {
     const name = nameOf(game, creature.id);

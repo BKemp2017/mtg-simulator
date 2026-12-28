@@ -48,7 +48,7 @@ export interface TableTools {
   act: (move: Move, combat?: Action) => void;
   changeByHand: (change: HandChange) => void;
   toggleTarget: (target: Target) => void;
-  playCard: (id: number, face?: number) => void;
+  playCard: (id: number, face?: number, overload?: boolean) => void;
   activateAbility: (id: number, index: number) => void;
   clickCard: (id: number, event: MouseEvent) => void;
   clickPlayer: (id: number) => void;

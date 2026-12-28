@@ -3,6 +3,7 @@ import type { Effect, Filter, Reference, Trigger, TriggerOn } from '../types.ts'
 import type { ParsedEffects } from './effects.ts';
 import { parseEffects } from './effects.ts';
 import { parseFilter } from './filters.ts';
+import { readWholeText } from './wholeText.ts';
 import { NUMBER, capitalize, pattern, toCount } from './words.ts';
 
 /** What the first half of a trigger says: which event it's waiting for. */
@@ -14,6 +15,7 @@ interface Event {
   orSelf?: boolean;
   combatOnly?: boolean;
   attacksYou?: boolean;
+  toOpponent?: boolean;
   /** What "it" means in the second half. */
   it?: Reference;
   /** "enters or attacks" is really two triggers. */
@@ -134,6 +136,16 @@ const EVENTS: [RegExp, (match: RegExpMatchArray) => Event | null][] = [
         : eventFor('damagesPlayer', who, { combatOnly: true }),
   ],
   [/^(an? [^,]+?) connives(?=,)/i, ([, who]) => eventFor('connives', who)],
+  [/^you attack enchanted player(?=,)/i, () => ({ on: 'attacksEnchanted' })],
+  [/^a player attacks you(?=,)/i, () => ({ on: 'playerAttacksYou' })],
+  [
+    /^(?:enchanted|equipped) creature deals damage to an opponent(?=,)/i,
+    () => ({ on: 'damagesPlayer', subject: 'attached', it: 'cause', toOpponent: true }),
+  ],
+  [
+    /^~ becomes level (\d+)(?=,)/i,
+    ([, level]) => ({ on: 'counterReached', subject: 'self', counter: 'level', nth: +level }),
+  ],
   [/^you attack(?: with one or more creatures)?(?=,)/i, () => ({ on: 'youAttack' })],
   [
     /^(you|an opponent|a player) casts? (an?|another) (.*?)spell( with mana value \d+(?: or (?:greater|less))?| of the chosen creature type)?(?=,(?! \d))/i,
@@ -236,7 +248,7 @@ export function parseTriggers(line: string): Trigger[] | null {
     condition = { entered, min: /^another$/i.test(arrived[1]) ? 1 : toCount(arrived[1]) };
     body = body.slice(arrived[0].length);
   }
-  const hasOtherCondition = /^if [^,]+, /i.test(body);
+  const hasOtherCondition = /^if [^,]+, /i.test(body) && !readWholeText(body);
   const byHand: Effect[] = [{ op: 'manual', text: line }];
   const oncePerTurn = ONCE_PER_TURN.test(body);
   body = body.replace(ONCE_PER_TURN, '');
@@ -257,6 +269,7 @@ export function parseTriggers(line: string): Trigger[] | null {
     condition,
     combatOnly: !!event.combatOnly,
     ...(event.attacksYou && { attacksYou: true }),
+    ...(event.toOpponent && { toOpponent: true }),
     ...(oncePerTurn && { oncePerTurn }),
     ...(event.nth && { nth: event.nth }),
     ...(event.counter && { counter: event.counter }),

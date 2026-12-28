@@ -2,7 +2,7 @@
 import type { CSSProperties, DragEvent, ReactNode } from 'react';
 import { useState } from 'react';
 import { manaAvailable } from '../../engine/mana.ts';
-import { isType, nameOf } from '../../engine/state.ts';
+import { isType, nameOf, permanents } from '../../engine/state.ts';
 import type { Card, Player } from '../../engine/types.ts';
 import { CardImage, Pips } from '../Card.tsx';
 import { CardRow } from './CardRow.tsx';
@@ -282,8 +282,22 @@ function PlayerCounters({ player }: { player: Player }) {
   const { game } = useTable();
   const counters = Object.entries(player.counters).filter(([, count]) => count > 0);
   const commanderDamage = Object.entries(player.commanderDamage).filter(([, damage]) => damage > 0);
+  const auras = permanents(game).filter((card) => card.attachedPlayer === player.id);
   return (
     <>
+      {game.monarch === player.id && (
+        <span
+          className="cd"
+          title="Draws a card at the end of each of their turns. A creature that deals combat damage to them takes the crown."
+        >
+          Monarch
+        </span>
+      )}
+      {auras.map(({ id }) => (
+        <span key={id} className="cd" title="This enchants the player">
+          {nameOf(game, id)}
+        </span>
+      ))}
       {counters.map(([kind, count]) => (
         <span
           key={kind}

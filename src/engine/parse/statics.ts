@@ -151,6 +151,30 @@ const RULES: StaticRule[] = [
       statics.push({ kind: 'reduce', filter, amount: +less, from });
     },
   ],
+  [
+    pattern`^Your maximum hand size is (${NUMBER})$`,
+    ([, cards], { statics }) => void statics.push({ kind: 'maxHand', cards: toCount(cards) }),
+  ],
+  [
+    /^If a creature you control would connive, instead you draw a card, then that creature connives$/i,
+    (_, { statics }) => void statics.push({ kind: 'drawBeforeConnive' }),
+  ],
+  [
+    /^Creatures can't attack you unless their controller pays \{(\d+)\} for each creature they control that's attacking you$/i,
+    ([, amount], { statics }) => void statics.push({ kind: 'attackTax', amount: +amount }),
+  ],
+  [
+    /^You may have ~ enter(?: the battlefield)? as a copy of (?:an?|any) (.+?), except (?:his|her|its|their) name is ~$/i,
+    ([, what], script) => entersAs(script, what, { keepsName: true }),
+  ],
+  [
+    /^You may have ~ enter(?: the battlefield)? as a copy of (?:an?|any) ([^,]+)$/i,
+    ([, what], script) => entersAs(script, what, {}),
+  ],
+  [
+    /^You may have ~ enter(?: the battlefield)? as a copy of an? (.+?), except it enters with an additional \+1\/\+1 counter on it if it's a creature, it enters with an additional loyalty counter on it if it's a planeswalker, and it isn't legendary(?: if that permanent is legendary)?$/i,
+    ([, what], script) => entersAs(script, what, { notLegendary: true, extraCounter: true }),
+  ],
   [/^You have no maximum hand size$/i, (_, { statics }) => void statics.push({ kind: 'noMaxHand' })],
   keywordRule(/^~ can't be blocked$/i, 'unblockable'),
   keywordRule(/^~ can't block$/i, 'cantblock'),
@@ -221,6 +245,14 @@ const RULES: StaticRule[] = [
     },
   ],
 ];
+
+/** "A creature or planeswalker you control" */
+function entersAs(script: Script, what: string, changes: Partial<NonNullable<Script['entersAs']>>): boolean {
+  const filter = parseFilter(what.replace(/ on the battlefield$/i, ''));
+  if (!filter) return false;
+  script.entersAs = { filter, ...changes };
+  return true;
+}
 
 /** Reads the start of "Other Elves you control get +1/+1". Null if it isn't a clear group of permanents. */
 function whoBenefits(text: string): Filter | 'attached' | 'self' | null {

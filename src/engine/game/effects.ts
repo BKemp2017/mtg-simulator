@@ -7,6 +7,7 @@ import * as choices from './effects/choices.ts';
 import * as exile from './effects/exile.ts';
 import { insertEffects } from './effects/insert.ts';
 import * as onPermanents from './effects/permanents.ts';
+import * as special from './effects/special.ts';
 import * as onPlayers from './effects/players.ts';
 import type { EffectOf, EffectRun, Outcome } from './effects/run.ts';
 import { chooseTargets, playersFor, targetSpecOf } from './targets.ts';
@@ -80,6 +81,14 @@ const HANDLERS: { [Op in Effect['op']]: (run: EffectRun, effect: EffectOf<Op>) =
   goad: onPermanents.goad,
   ifYouControl: choices.ifYouControl,
   watch: onPermanents.watch,
+  shuffleAway: special.shuffleAway,
+  loseUnlessDiscard: special.loseUnlessDiscard,
+  cashIn: special.cashIn,
+  drawUpTo: special.drawUpTo,
+  becomeMonarch: special.becomeMonarch,
+  levelUp: special.levelUp,
+  attachToPlayer: special.attachToPlayer,
+  helpersConnive: special.helpersConnive,
   noop: nothing,
 };
 

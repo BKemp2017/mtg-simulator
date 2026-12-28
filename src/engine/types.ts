@@ -3,11 +3,13 @@
 
 import type { Answer, Prompt } from './promptTypes.ts';
 import type { CopyChanges, RawCard } from './rawCard.ts';
+import type { Script } from './scriptTypes.ts';
 
 export type Color = 'W' | 'U' | 'B' | 'R' | 'G';
 export const COLORS: Color[] = ['W', 'U', 'B', 'R', 'G'];
 
 export type { CopyChanges, RawCard, RawFace } from './rawCard.ts';
+export type { Activated, Cost, ManaAbility, Script, Static, Trigger, TriggerOn } from './scriptTypes.ts';
 
 export type Zone = 'library' | 'hand' | 'battlefield' | 'graveyard' | 'exile' | 'command' | 'stack' | 'gone';
 
@@ -74,7 +76,10 @@ export interface TargetSpec {
 }
 
 export type Selector =
-  { sel: 'target'; spec: TargetSpec } | { sel: 'all'; filter: Filter } | { sel: 'ref'; ref: Reference };
+  | { sel: 'target'; spec: TargetSpec }
+  | { sel: 'all'; filter: Filter }
+  | { sel: 'ref'; ref: Reference }
+  | { sel: 'these'; ids: number[] };
 
 export type Effect =
   | { op: 'draw' | 'mill' | 'scry' | 'surveil' | 'gain' | 'lose'; amount: Amount; who: Who }
@@ -195,7 +200,24 @@ export type Effect =
   | { op: 'watch'; to: Selector; effects: Effect[]; text: string }
   | { op: 'attach'; to: Selector }
   | { op: 'crew'; amount: number }
-  | { op: 'extraLand' | 'extraCombat' | 'extraTurn' | 'win' | 'noop' | 'proliferate' }
+  | { op: 'extraLand' | 'extraCombat' | 'win' | 'noop' | 'proliferate' }
+  | { op: 'extraTurn'; count: number; who: Who }
+  | { op: 'becomeMonarch'; who: Who }
+  /** Shuffle it into its owner's library. If the new top card is a permanent, it enters. */
+  | { op: 'shuffleAway'; to: Selector }
+  | {
+      op: 'loseUnlessDiscard';
+      life: number;
+      cards: number;
+      asMonarch: { life: number; cards: number };
+      who: Who;
+    }
+  /** Turns a card this has exiled into a Treasure or a creature. */
+  | { op: 'cashIn' }
+  | { op: 'drawUpTo'; cards: number }
+  | { op: 'levelUp'; level: number }
+  | { op: 'attachToPlayer'; who: Who }
+  | { op: 'helpersConnive' }
   | { op: 'manual'; text: string };
 
 export interface TokenSpec {
@@ -207,134 +229,6 @@ export interface TokenSpec {
   subtypes: string[];
   keywords: string[];
   text?: string;
-}
-
-export interface Cost {
-  mana: string[];
-  tap?: boolean;
-  untapSelf?: boolean;
-  sacrificeSelf?: boolean;
-  sacrifice?: Filter;
-  sacrificeCount?: number;
-  life?: number | 'X';
-  discard?: number;
-  /** "Discard a land card" */
-  discardFilter?: Filter;
-  loyalty?: number;
-  exert?: boolean;
-}
-export interface Activated {
-  text: string;
-  cost: Cost;
-  effects: Effect[];
-  sorcerySpeed?: boolean;
-  oncePerTurn?: boolean;
-  yourTurnOnly?: boolean;
-  /** once for as long as it stays on the battlefield */ onceEver?: boolean;
-  zone?: 'hand' | 'battlefield' | 'graveyard';
-  label?: string;
-}
-export interface ManaAbility {
-  units: string[][];
-  cost: Cost;
-  pain?: number;
-  /** "Activate only if you control…" */ requires?: { filter: Filter; min: number };
-  /** "Spend this mana only to cast a creature spell": what it may cast, and whose abilities it may pay for. */
-  onlyFor?: { cast?: Filter; use?: Filter };
-  /** "When that mana is spent to cast a creature spell, scry 1." */
-  whenSpent?: { cast: Filter; effects: Effect[]; text: string };
-}
-
-export type TriggerOn =
-  | 'enters'
-  | 'dies'
-  | 'attacks'
-  | 'blocks'
-  | 'damagesPlayer'
-  | 'upkeep'
-  | 'draw'
-  | 'end'
-  | 'combat'
-  | 'main'
-  | 'cast'
-  | 'gainLife'
-  | 'draws'
-  | 'discards'
-  | 'cycled'
-  | 'connives'
-  | 'youAttack'
-  | 'sacrificed'
-  | 'played'
-  | 'counterReached'
-  | 'becomesTarget';
-export interface Trigger {
-  on: TriggerOn;
-  text: string;
-  effects: Effect[];
-  subject?: 'self' | 'attached' | Filter;
-  orSelf?: boolean; // whose event
-  turn?: 'you' | 'opponent' | 'any'; // for phase triggers / cast triggers
-  condition?: { count: Filter; min: number } | { entered: Filter; min: number } | { mostLife: true };
-  combatOnly?: boolean;
-  /** Only when you are attacked, not another player or a planeswalker. */
-  attacksYou?: boolean;
-  /** It can only trigger once each turn. */
-  oncePerTurn?: boolean;
-  /** "Your second card each turn", "their first noncreature spell each turn" */
-  nth?: number;
-  /** With `nth`: "the fifth plan counter" */
-  counter?: string;
-  /** "Enters from a graveyard", "play a card from exile" */
-  from?: Zone;
-  /** It works while the card is in your graveyard, not on the battlefield. */
-  zone?: 'graveyard';
-  batch?: boolean;
-  ready: boolean; // ready = effect is fully automated
-}
-export type Static =
-  | {
-      kind: 'anthem';
-      filter: Filter | 'attached' | 'self';
-      power: Amount;
-      toughness: Amount;
-      negative?: [boolean, boolean];
-      keywords: string[];
-    }
-  | { kind: 'reduce'; filter: Filter; amount: number; from?: Zone }
-  | { kind: 'selfReduce'; amount: number; per: Amount }
-  | { kind: 'extraLand'; amount: number }
-  | { kind: 'noMaxHand' | 'skipDraw' | 'landsFromGraveyard' | 'mayhemForAll' }
-  | { kind: 'setPowerToughness'; amount: Amount; power: boolean; toughness: boolean };
-
-export interface Script {
-  keywords: string[];
-  ward?: number;
-  toxic?: number;
-  protection: string[];
-  triggers: Trigger[];
-  activated: Activated[];
-  mana: ManaAbility[];
-  statics: Static[];
-  spell: Effect[];
-  enchant?: TargetSpec;
-  additionalCost?: Cost;
-  /** What it costs from the graveyard. Lands with mayhem have an empty cost. */
-  mayhem?: string[];
-  flashback?: string[];
-  suspend?: boolean;
-  enters: {
-    tapped?: boolean;
-    unless?: { count: Filter; min?: number; max?: number } | 'twoOpponents' | { reveal: Filter };
-    shock?: number;
-    counters?: { amount: Amount; kind: string };
-    chooseType?: boolean;
-  };
-  /** It has the chosen creature type itself. */
-  isChosenType?: boolean;
-  /** Sagas: the number of the last chapter. */
-  lastChapter?: number;
-  /** Text the reader did not understand. Shown to the player as "handle by hand". */
-  unread: string[];
 }
 
 export interface Face {
@@ -386,6 +280,16 @@ export interface Card {
   /** Borrowed until end of turn: who gets it back. */
   returnTo?: number;
   attached: number | null;
+  /** An Aura on a player instead of a permanent. */
+  attachedPlayer?: number;
+  /** What it really is, while it's a copy of something else. */
+  printed?: string;
+  /** On the battlefield, but still choosing what to copy. It hasn't really entered yet. */
+  entering?: { from: Zone; tapped?: boolean };
+  /** Classes start at level 1. */
+  level?: number;
+  /** In exile: the card that put it there. */
+  exiledWith?: number;
   commander: boolean;
   token: boolean;
   attacking: Target | null;
@@ -493,6 +397,8 @@ export interface StackItem {
   lastKnown: LastKnown | null;
   /** Cards this has exiled, for "you may play those cards". */
   exiled?: number[];
+  /** Creatures that helped pay for this spell. */
+  convoked?: number[];
   /** A spell that was suspended: if it's a creature, it can attack right away. */
   haste?: boolean;
   cause?: { card?: number; player?: number; lastKnown?: LastKnown; def?: Target };
@@ -550,7 +456,11 @@ export interface Game {
   blocksLeft: number[];
   attacked: boolean;
   extraCombats: number;
-  extraTurns: number;
+  /** Players with extra turns coming, next one last. */
+  extraTurnsFor?: number[];
+  /** During extra turns: whose turn it was before them. The usual order goes on from there. */
+  turnBefore?: number;
+  monarch?: number;
   landfallHint?: boolean;
   hordeSetup: number;
   first: number;

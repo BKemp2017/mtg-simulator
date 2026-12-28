@@ -72,7 +72,8 @@ export function define(raw: RawCard): CardDef {
   return definition;
 }
 
-function changeCopy(face: Face, { notLegendary, keywords = [], subtypes = [] }: CopyChanges) {
+function changeCopy(face: Face, { notLegendary, keywords = [], subtypes = [], name }: CopyChanges) {
+  if (name) face.name = name;
   if (notLegendary) {
     face.supertypes = face.supertypes.filter((word) => word !== 'Legendary');
     face.typeLine = face.typeLine.replace('Legendary ', '');
@@ -95,8 +96,17 @@ export function defineCopy(id: string, changes: CopyChanges): CardDef {
     keywords: [...new Set([...(before?.keywords ?? []), ...(changes.keywords ?? [])])].sort(),
     subtypes: [...new Set([...(before?.subtypes ?? []), ...(changes.subtypes ?? [])])].sort(),
   };
+  const name = changes.name ?? before?.name;
+  if (name) all.name = name;
   const original = raw.copyOf?.id ?? raw.id;
-  const newId = [original, 'copy', all.notLegendary, all.keywords, all.subtypes].join(':');
+  const newId = [
+    original,
+    'copy',
+    all.notLegendary,
+    all.keywords,
+    all.subtypes,
+    ...(name ? [name] : []),
+  ].join(':');
   return define({ ...raw, id: newId, copyOf: { id: original, changes: all } });
 }
 

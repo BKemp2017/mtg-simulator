@@ -8,11 +8,13 @@ import {
   nameOf,
   opponents,
   permanents,
+  statics,
   statsOf,
 } from '../state.ts';
 import type { Card, Game, Player, Target } from '../types.ts';
 import { damage } from './damage.ts';
 import { listNames, say } from './log.ts';
+import { payMana } from './costs.ts';
 import { pump } from './stack.ts';
 import { fireTriggers, stackItem } from './triggers.ts';
 
@@ -45,19 +47,53 @@ function addForcedAttackers(game: Game, attacks: Attack[]) {
     const card = game.cards[id];
     const forced = (hasKeyword(game, card, 'mustattack') || !!card.goadedBy?.length) && canAttack(game, card);
     const rival = whoToAttack(game, card);
+    // 508.1d: nobody has to pay to attack.
+    if (rival && attackTax(game, rival.id)) continue;
     if (!forced || !rival || attacks.some((attack) => attack.id === id)) continue;
     attacks.push({ id, def: { kind: 'player', id: rival.id } });
     say(game, game.active, `has to attack with ${nameOf(game, id)}.`, id);
   }
 }
 
+/** Propaganda: what each creature has to pay to attack this player. */
+export const attackTax = (game: Game, defender: number) =>
+  statics(game).reduce(
+    (total, { source, ability }) =>
+      total + (ability.kind === 'attackTax' && source.controller === defender ? ability.amount : 0),
+    0,
+  );
+
+/** Pays for as many attackers as the mana allows. The rest stay home. */
+function payToAttack(game: Game, attacks: Attack[]): Attack[] {
+  const taxes = new Map(game.players.map(({ id }) => [id, attackTax(game, id)]));
+  if (![...taxes.values()].some(Boolean)) return attacks;
+  let paid = 0;
+  const strongestFirst = [...attacks].sort(
+    (a, b) => statsOf(game, game.cards[b.id]).power - statsOf(game, game.cards[a.id]).power,
+  );
+  const kept = strongestFirst.filter(({ id, def }) => {
+    const tax = def.kind === 'player' ? taxes.get(def.id)! : 0;
+    if (!tax) return true;
+    // A creature that taps for this mana can't attack anymore.
+    if (game.cards[id].tapped || !payMana(game, game.active, [String(tax)], 0, id)) return false;
+    paid += tax;
+    return true;
+  });
+  const home = attacks.length - kept.length;
+  if (paid) say(game, game.active, `pays {${paid}} to attack.`);
+  if (home)
+    say(game, game.active, `can't pay for ${home} more attacker${home > 1 ? 's' : ''}, so they stay home.`);
+  return kept.filter(({ id }) => !game.cards[id].tapped);
+}
+
 export function declareAttack(game: Game, chosen: Attack[]) {
   if (game.phase !== 'attackers' || game.stage) return;
   game.stage = 1;
-  const attacks = chosen
+  const wanted = chosen
     .filter(({ id }) => canAttack(game, game.cards[id]) && game.cards[id].controller === game.active)
     .map((attack) => ({ ...attack }));
-  turnGoadedAway(game, attacks);
+  turnGoadedAway(game, wanted);
+  const attacks = payToAttack(game, wanted);
   addForcedAttackers(game, attacks);
   for (const { id, def } of attacks) {
     const card = game.cards[id];
@@ -79,6 +115,11 @@ export function declareAttack(game: Game, chosen: Attack[]) {
     fireTriggers(game, 'attacks', { card: game.cards[id], player: defenderPlayer(game, def), def });
   addMelee(game, attacks);
   if (attacks.length) fireTriggers(game, 'youAttack', { player: game.active });
+  const attacked = new Set(attacks.filter(({ def }) => def.kind === 'player').map(({ def }) => def.id));
+  for (const id of attacked) {
+    fireTriggers(game, 'attacksEnchanted', { player: id, by: game.active });
+    fireTriggers(game, 'playerAttacksYou', { player: game.active, by: id });
+  }
   pump(game);
 }
 

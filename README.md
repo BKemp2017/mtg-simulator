@@ -133,7 +133,7 @@ When a game ends, the window shows how it went and up to three turns where a dif
 
 ## What it handles, and what it doesn't
 
-Handled: the stack, commander tax, commander damage, color identity, the command zone, mulligans, combat with the common keywords, triggers, activated abilities, equipment, auras, tokens, planeswalkers and board wipes.
+Handled: the stack, commander tax, commander damage, color identity, the command zone, mulligans, combat with the common keywords, triggers, activated abilities, equipment, auras (on players too), tokens, planeswalkers, board wipes, the monarch, Class levels, convoke, overload, extra turns, and creatures that enter as a copy.
 
 The game reads each card's text and runs the patterns it knows. When it meets something it doesn't know, it stops, shows you the exact words, and you apply them with the by-hand controls. The deck view lists those cards before you start.
 
@@ -157,6 +157,7 @@ The deck view also estimates your deck's bracket from its Game Changers, fast ma
 
 - You're offered a chance to respond when an opponent casts a spell, after attacks, after blocks, and as each opponent's turn ends. You need an instant or flash card you can afford.
 - Battles can't be attacked.
+- When an effect like Propaganda makes attackers pay, the game pays for as many as it can, strongest first. The horde has no mana, so it can't attack through one.
 - Kicker, flashback and similar alternative ways to cast are done by hand. Split and adventure cards use their first half. Double-faced lands and spells let you choose a side.
 - "Spend this mana only on…" limits aren't enforced.
 - Some keywords with rules of their own, such as Max speed, Boast and Companion, are done by hand.

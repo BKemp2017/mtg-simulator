@@ -21,6 +21,8 @@ interface Unit {
   oneShot: boolean;
 }
 const FROM_POOL = -1;
+/** Stands in for the ability when a creature is tapped for convoke. */
+export const CONVOKE = -1;
 
 export interface Plan {
   units: { source: number; ability: number; color: string; pain: number; oneShot: boolean }[];
@@ -56,7 +58,10 @@ const netMana = (ability: ManaAbility) =>
   ability.units.length - sum(ability.cost.mana, (symbol) => (/^\d+$/.test(symbol) ? +symbol : 1));
 
 /** What the mana is for. Some mana can only be spent on certain things. 'any' ignores that. */
-export type ManaUse = { cast: Card } | { use: Card } | 'any';
+export type ManaUse =
+  | { cast: Card; /** Convoke: only these creatures may help, and they go first. */ helpers?: number[] }
+  | { use: Card }
+  | 'any';
 
 function mayBeSpentOn(game: Game, card: Card, { onlyFor }: ManaAbility, use?: ManaUse): boolean {
   if (!onlyFor || use === 'any') return true;
@@ -76,11 +81,40 @@ function isAvailable(game: Game, card: Card, ability: ManaAbility, use?: ManaUse
 
 /** Everything a player could tap for mana, best to use first. */
 export function manaSources(game: Game, playerId: number, skip?: number, use?: ManaUse): Unit[] {
-  return game.players[playerId].battlefield
+  const sources = game.players[playerId].battlefield
     .filter((id) => id !== skip)
-    .flatMap((id) => unitsFrom(game, playerId, game.cards[id], use))
-    .sort((a, b) => a.rank - b.rank);
+    .flatMap((id) => unitsFrom(game, playerId, game.cards[id], use));
+  return addConvoke(game, playerId, sources, use).sort((a, b) => a.rank - b.rank);
 }
+
+/** 702.51: any untapped creature can help, even one that just arrived. */
+export const convokers = (game: Game, playerId: number) =>
+  game.players[playerId].battlefield.filter(
+    (id) => isType(game.cards[id], 'Creature') && !game.cards[id].tapped,
+  );
+
+function addConvoke(game: Game, playerId: number, sources: Unit[], use?: ManaUse): Unit[] {
+  if (!use || use === 'any' || !('cast' in use) || !faceOf(use.cast).script.convoke) return sources;
+  const { helpers } = use;
+  const ids = convokers(game, playerId).filter((id) => !helpers || helpers.includes(id));
+  // Chosen creatures help by convoke, not with a mana ability they may also have.
+  const others = sources.filter(({ source }) => !helpers?.includes(source));
+  const units = ids
+    .filter((id) => !others.some(({ source }) => source === id))
+    .map((id) => ({
+      source: id,
+      ability: CONVOKE,
+      colors: faceOf(game.cards[id]).colors.length ? faceOf(game.cards[id]).colors : ['C'],
+      rank: helpers ? CHOSEN : LAST_RESORT,
+      pain: {},
+      abilityFor: {},
+      needsMana: false,
+      oneShot: false,
+    }));
+  return [...others, ...units];
+}
+const CHOSEN = -5;
+const LAST_RESORT = 20;
 
 interface IndexedAbility {
   ability: ManaAbility;
@@ -265,10 +299,13 @@ export function planMana(
   const alreadyTapping = new Set(units.filter((unit, i) => paysFor[i] >= 0).map((unit) => unit.source));
   alreadyTapping.delete(FROM_POOL);
   const isTapping = (i: number) => (alreadyTapping.has(units[i].source) ? 1 : 0);
+  const isChosen = (i: number) => (units[i].rank === CHOSEN ? 1 : 0);
   const free = units
     .map((_, i) => i)
     .filter((i) => paysFor[i] < 0)
-    .sort((a, b) => isTapping(b) - isTapping(a) || units[a].rank - units[b].rank);
+    .sort(
+      (a, b) => isChosen(b) - isChosen(a) || isTapping(b) - isTapping(a) || units[a].rank - units[b].rank,
+    );
   if (free.length < generic) return null;
   const forGeneric = new Set(free.slice(0, generic));
   const isUsed = (i: number) => paysFor[i] >= 0 || forGeneric.has(i);

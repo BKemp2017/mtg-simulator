@@ -29,6 +29,8 @@ const hasCardsFor = ({ game, item, player }: EffectRun, effects: Effect[]) =>
         return player.hand.some((id) => matches(game, game.cards[id], effect.filter, player.id));
       case 'exileCause':
         return game.cards[item.cause?.card ?? -1]?.zone === 'graveyard';
+      case 'attachToPlayer':
+        return game.cards[item.card].attachedPlayer !== item.cause?.player;
       case 'returnSelf':
         return game.cards[item.card].zone === 'graveyard';
       default:

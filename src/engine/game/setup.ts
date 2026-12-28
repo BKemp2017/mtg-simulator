@@ -40,7 +40,6 @@ export function newGame(setup: {
     blocksLeft: [],
     attacked: false,
     extraCombats: 0,
-    extraTurns: 0,
     hordeSetup: Math.max(0, (setup.hordeSetup ?? 0) - 1),
     first: setup.start ?? 0,
     skill: setup.skill ?? 'normal',

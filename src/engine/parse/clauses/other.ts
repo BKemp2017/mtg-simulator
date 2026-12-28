@@ -36,7 +36,10 @@ export const otherRules: ClauseRule[] = [
   ),
   action(/^proliferate$/i, () => [{ op: 'proliferate' }]),
   whole(/^you win the game$/i, () => [{ op: 'win' }]),
-  whole(/^(?:you )?take an extra turn after this one$/i, () => [{ op: 'extraTurn' }]),
+  whole(/^(?:you )?take an extra turn after this one$/i, () => [{ op: 'extraTurn', count: 1, who: 'you' }]),
+  whole(/^you become the monarch$/i, () => [{ op: 'becomeMonarch', who: 'you' }]),
+  whole(/^attach ~ to that player$/i, () => [{ op: 'attachToPlayer', who: 'that' }]),
+  whole(/^each creature that convoked ~ connives$/i, () => [{ op: 'helpersConnive' }]),
   whole(
     /^after this (?:main )?phase, there is an additional combat phase(?: followed by an additional main phase)?$/i,
     () => [{ op: 'extraCombat' }],

@@ -6,6 +6,13 @@ import { boardThreat, cardValue, totalWorth, weakensCreature } from './values.ts
 export function pickAnswer(game: Game, prompt: Prompt): Answer {
   const options = prompt.options ?? [];
   const me = prompt.player;
+  if (prompt.op === 'convoke') return { targets: [] }; // it taps as few creatures as it can
+  if (prompt.op === 'discardOrLose') {
+    const { life, hand } = game.players[me];
+    const cantAffordIt = life - (prompt.amount ?? 0) < 12 || hand.length > 5;
+    if (!cantAffordIt) return { targets: [] };
+    return pickAnswer(game, { ...prompt, op: undefined, min: prompt.max });
+  }
   switch (prompt.kind) {
     case 'mulligan':
       return { yes: isGoodHand(game, me) };

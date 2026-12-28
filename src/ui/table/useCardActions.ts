@@ -44,12 +44,12 @@ export function useCardActions(options: Options) {
     return x;
   };
 
-  const playCard = (id: number, face = 0) => {
+  const playCard = (id: number, face = 0, overload = false) => {
     const card = game.cards[id];
     const { types, script } = getDef(card.def).faces[face];
     const cost = manaCostOf(game, ME, card, face);
     if (types.includes('Land')) return act((game) => playLand(game, ME, id, face));
-    const verdict = canCast(game, ME, id, face);
+    const verdict = canCast(game, ME, id, face, 0, overload);
     if (!verdict.ok) return say(verdict.why);
     if (script.additionalCost?.life === 'X')
       return chooseX({
@@ -58,7 +58,7 @@ export function useCardActions(options: Options) {
         inLife: true,
         finish: (x) => (game) => cast(game, ME, id, { face, x }),
       });
-    if (!cost.includes('X')) return act((game) => cast(game, ME, id, { face }));
+    if (!cost.includes('X')) return act((game) => cast(game, ME, id, { face, overload }));
     chooseX({
       card: id,
       most: largestX(cost, { cast: card }),
@@ -117,6 +117,7 @@ export function useCardActions(options: Options) {
   const playsOnClick = (card: Card) =>
     card.owner === ME &&
     getDef(card.def).layout !== 'modal_dfc' &&
+    !canCast(game, ME, card.id, 0, 0, true).ok &&
     (card.zone === 'command' || (card.zone === 'hand' && !abilitiesOf(game, card).length));
 
   const clickCard = (id: number, event: MouseEvent) => {

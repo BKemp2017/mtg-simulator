@@ -1,7 +1,7 @@
 // Working out and paying costs: mana, tapping, sacrificing, discarding, life.
 import { getDef } from '../cards.ts';
-import type { ManaUse } from '../mana.ts';
-import { abilityColors, planMana } from '../mana.ts';
+import type { ManaUse, Plan } from '../mana.ts';
+import { abilityColors, CONVOKE, planMana } from '../mana.ts';
 import {
   amountOf,
   countMatching,
@@ -22,7 +22,7 @@ import { asTargets } from './targets.ts';
 import { fireOwnTriggers, fireTriggers, stackItem } from './triggers.ts';
 import { countDiscard, discard, move, putInGraveyard } from './zones.ts';
 
-/** Taps lands and spends mana. Returns false, and changes nothing, if the cost can't be paid. */
+/** Taps lands and spends mana. Returns null, and changes nothing, if the cost can't be paid. */
 export function payMana(
   game: Game,
   playerId: number,
@@ -30,9 +30,9 @@ export function payMana(
   x = 0,
   skip?: number,
   use?: ManaUse,
-): boolean {
+): Plan | null {
   const plan = planMana(game, playerId, cost, x, skip, use);
-  if (!plan) return false;
+  if (!plan) return null;
   const player = game.players[playerId];
   game.version++;
   for (const color of plan.fromPool) player.manaPool[color as 'C']--;
@@ -41,12 +41,16 @@ export function payMana(
   for (const { source, ability, pain } of plan.units) {
     if (tapped.has(source)) continue;
     tapped.add(source);
+    if (ability === CONVOKE) {
+      game.cards[source].tapped = true;
+      continue;
+    }
     if (use && use !== 'any' && 'cast' in use) noticeSpending(game, game.cards[source], ability, use.cast);
     tapForMana(game, source, ability);
     if (pain) player.life -= pain;
   }
   for (const { color } of plan.spare) player.manaPool[color as 'C']++;
-  return true;
+  return plan;
 }
 
 /** "When that mana is spent to cast a creature spell…" */
@@ -187,10 +191,11 @@ export function payExtras(game: Game, playerId: number, cost: Cost, self: Card, 
 }
 
 /** What it costs right now, with commander tax and discounts. */
-export function manaCostOf(game: Game, playerId: number, card: Card, face = 0): string[] {
+export function manaCostOf(game: Game, playerId: number, card: Card, face = 0, overload = false): string[] {
   const cardFace = getDef(card.def).faces[face];
   const way = wayToPlay(game, playerId, card, face);
-  let cost = (way?.cost ?? cardFace.cost).slice();
+  const price = overload ? cardFace.script.overload?.cost : way?.cost;
+  let cost = (price ?? cardFace.cost).slice();
   let discount = 0;
   if (card.zone === 'command') cost.push(String(2 * (game.players[playerId].timesCast[card.id] ?? 0)));
   for (const { source, ability } of statics(game))

@@ -2,7 +2,9 @@
 import { defenderPlayer, faceOf, isType, livingPlayers, nameOf, permanents, statsOf } from '../state.ts';
 import type { Card, Game, Player, StackItem } from '../types.ts';
 import { payShock } from './damage.ts';
+import { checkCopies } from './entering.ts';
 import { say } from './log.ts';
+import { passCrown } from './monarch.ts';
 import { typesToOffer } from './creatureTypes.ts';
 import { ask, askForType } from './prompts.ts';
 import { fireTriggers } from './triggers.ts';
@@ -43,7 +45,13 @@ export function loseGame(game: Game, player: Player, why: string) {
   game.blocksLeft = game.blocksLeft.filter((id) => id !== player.id);
   for (const card of permanents(game))
     if (card.attacking && defenderPlayer(game, card.attacking) === player.id) card.attacking = null;
+  for (const card of permanents(game))
+    if (card.attachedPlayer === player.id) {
+      card.attachedPlayer = undefined;
+      card.lostHost = true;
+    }
   if (game.pending?.player === player.id) game.pending = null;
+  passCrown(game, player.id);
   game.version++;
 }
 
@@ -52,6 +60,8 @@ export function loseGame(game: Game, player: Player, why: string) {
  * change can lead to another and the checks have to run again.
  */
 export function checkStateBasedActions(game: Game): boolean {
+  const copies = checkCopies(game);
+  if (copies !== 'nothing') return true;
   let changed = checkPlayers(game);
   if (checkPermanents(game)) changed = true;
   if (checkSagas(game)) changed = true;
@@ -109,7 +119,11 @@ function checkPermanents(game: Game): boolean {
       else if (lethal && !keywords.has('indestructible')) destroyed.push(card.id);
     } else if (isType(card, 'Planeswalker') && (card.counters.loyalty ?? 0) <= 0) gone.push(card.id);
 
-    const isLooseAura = faceOf(card).subtypes.includes('Aura') && card.attached === null && card.lostHost;
+    const isLooseAura =
+      faceOf(card).subtypes.includes('Aura') &&
+      card.attached === null &&
+      card.attachedPlayer === undefined &&
+      card.lostHost;
     if (isLooseAura && !game.stack.some((item) => item.card === card.id)) gone.push(card.id);
   }
   if (!destroyed.length && !gone.length) return false;

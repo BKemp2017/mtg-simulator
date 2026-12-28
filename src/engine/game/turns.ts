@@ -13,8 +13,9 @@ import {
 } from '../state.ts';
 import type { Game, Phase, Player } from '../types.ts';
 import { combatDamage, endCombat } from './combat.ts';
-import { instantsReady } from './legality.ts';
+import { attackAbilities, instantsReady } from './legality.ts';
 import { say } from './log.ts';
+import { monarchDraws } from './monarch.ts';
 import { endPermissions } from './playFrom.ts';
 import { ask } from './prompts.ts';
 import { emptyPool, freeMulligans } from './setup.ts';
@@ -52,10 +53,17 @@ export function offerWindow(
 }
 
 function passTurn(game: Game) {
-  if (game.extraTurns > 0) {
-    game.extraTurns--;
+  const waiting = (game.extraTurnsFor ?? []).filter((id) => !game.players[id].lost);
+  game.extraTurnsFor = waiting.slice(0, -1);
+  if (waiting.length) {
+    game.turnBefore ??= game.active;
+    game.active = waiting.at(-1)!;
+    say(game, game.active, 'takes an extra turn.');
     return;
   }
+  // After extra turns, the usual order goes on from where it was.
+  game.active = game.turnBefore ?? game.active;
+  game.turnBefore = undefined;
   const nextFrom = (seat: number, skip: (player: Player) => boolean) => {
     let next = seat;
     do next = (next + 1) % game.players.length;
@@ -130,6 +138,14 @@ function hordeMain(game: Game, horde: Player) {
   announceTokens();
 }
 
+/** Points at cards whose ability only works while they attack, because it's easy to miss. */
+function attackAbilityHint(game: Game): string {
+  const { id } = game.players.find((player) => player.seat === 'human') ?? {};
+  const usable = id === undefined ? [] : attackAbilities(game, id);
+  if (!usable.length) return '';
+  return ` You can use ${usable.map((card) => nameOf(game, card)).join(' or ')} now, while it attacks: open its card menu.`;
+}
+
 /** One automatic step. Returns false when the active phase waits for a player. */
 export function advance(game: Game): boolean {
   return PHASES[game.phase](game, game.players[game.active]);
@@ -197,7 +213,7 @@ const PHASES: Record<Phase, (game: Game, player: Player) => boolean> = {
     offerWindow(
       game,
       'Blocks are locked in',
-      'Combat tricks work best here: the other player can no longer change their blocks.',
+      `Combat tricks work best here: the other player can no longer change their blocks.${attackAbilityHint(game)}`,
       game.asked,
     ) || goTo(game, 'damage'),
   damage(game) {
@@ -216,6 +232,7 @@ const PHASES: Record<Phase, (game: Game, player: Player) => boolean> = {
     if (game.stage === 0) {
       game.stage = 1;
       fireTriggers(game, 'end', { player: game.active });
+      monarchDraws(game);
       sendTokensAway(game);
       takeFromExile(game, player);
       return true;
@@ -328,18 +345,26 @@ export function wearOff(game: Game) {
   game.version++;
 }
 
+/** Seven cards, unless something changes it. The newest change counts. */
+function handLimit(game: Game, player: Player): number {
+  let limit = MAX_HAND_SIZE;
+  for (const { source, ability } of statics(game)) {
+    if (source.controller !== player.id) continue;
+    if (ability.kind === 'noMaxHand') return Infinity;
+    if (ability.kind === 'maxHand') limit = ability.cards;
+  }
+  return limit;
+}
+
 function cleanup(game: Game, player: Player): boolean {
-  const extra = player.hand.length - MAX_HAND_SIZE;
-  const noLimit = () =>
-    statics(game).some(
-      ({ source, ability }) => ability.kind === 'noMaxHand' && source.controller === player.id,
-    );
-  if (hasHand(player) && extra > 0 && !noLimit()) {
+  const limit = handLimit(game, player);
+  const extra = player.hand.length - limit;
+  if (hasHand(player) && extra > 0) {
     ask(game, {
       player: player.id,
       kind: 'cards',
-      title: 'Discard down to 7 cards',
-      text: `You have ${player.hand.length} cards. The maximum hand size is 7 at the end of your turn.`,
+      title: `Discard down to ${limit} cards`,
+      text: `You have ${player.hand.length} cards. Your maximum hand size is ${limit} at the end of your turn.`,
       options: asTargets(player.hand),
       min: extra,
       max: extra,

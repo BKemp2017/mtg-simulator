@@ -18,13 +18,13 @@ import {
 } from '../game.ts';
 import type { Verdict } from '../game.ts';
 import { manaAvailable, manaSources, planMana } from '../mana.ts';
-import { countLands, countMatching, faceOf, hasKeyword, isType, nameOf, sum } from '../state.ts';
+import { countLands, countMatching, faceOf, hasKeyword, isType, matches, nameOf, sum } from '../state.ts';
 import type { Activated, Card, Effect, Face, Game, Target } from '../types.ts';
-import { KEYWORD_VALUE, bestOf, totalWorth, weakensCreature } from './values.ts';
+import { KEYWORD_VALUE, bestOf, cardValue, totalWorth, weakensCreature } from './values.ts';
 
 export type Action =
   | { type: 'land'; id: number; face: number }
-  | { type: 'cast'; id: number; face: number; x: number }
+  | { type: 'cast'; id: number; face: number; x: number; overload?: boolean }
   | { type: 'use'; id: number; ability: number; x: number }
   | { type: 'pass' }
   | { type: 'attack'; label: string; attacks: { id: number; def: Target }[] }
@@ -45,7 +45,7 @@ export function describe(game: Game, action: Action): string {
       return `Play ${getDef(game.cards[action.id].def).faces[action.face].name}`;
     case 'cast': {
       const { name } = getDef(game.cards[action.id].def).faces[action.face];
-      return `Cast ${name}${action.x ? ` with X = ${action.x}` : ''}`;
+      return `Cast ${name}${action.x ? ` with X = ${action.x}` : ''}${action.overload ? ' with overload' : ''}`;
     }
     case 'use': {
       const { label } = faceOf(game.cards[action.id]).script.activated[action.ability];
@@ -61,7 +61,11 @@ export function doAction(game: Game, playerId: number, action: Action): Verdict 
     case 'land':
       return playLand(game, playerId, action.id, action.face);
     case 'cast':
-      return cast(game, playerId, action.id, { face: action.face, x: action.x });
+      return cast(game, playerId, action.id, {
+        face: action.face,
+        x: action.x,
+        overload: action.overload,
+      });
     case 'use':
       return activate(game, playerId, action.id, action.ability, action.x);
     case 'attack':
@@ -108,6 +112,8 @@ export function rankActions(game: Game, playerId: number): Ranked[] {
     for (const face of facesOf(game.cards[id])) {
       const choice = rateCast(situation, id, face);
       if (choice) ranked.push(choice);
+      const overloaded = rateOverload(situation, id, face);
+      if (overloaded) ranked.push(overloaded);
     }
 
   for (const id of [...player.battlefield, ...player.hand, ...elsewhere]) {
@@ -211,6 +217,18 @@ function rateCast(situation: Situation, id: number, faceIndex: number): Ranked |
   return { action: { type: 'cast', id, face: faceIndex, x }, score, why };
 }
 
+/** Paying more to hit everything. Null if it can't. */
+function rateOverload({ game, playerId }: Situation, id: number, face: number): Ranked | null {
+  const { overload } = getDef(game.cards[id].def).faces[face].script;
+  if (!overload || !canCast(game, playerId, id, face, 0, true).ok) return null;
+  const score = totalWorth(game, overload.effects, playerId, id) - 1;
+  return {
+    action: { type: 'cast', id, face, x: 0, overload: true },
+    score,
+    why: 'With overload it hits everything at once, and none of it is yours.',
+  };
+}
+
 const LIFE_TO_KEEP = 8;
 /** "Pay X life": the X that does the most for what it costs. */
 function bestLifeToPay({ game, playerId }: Situation, card: Card, face: Face): number {
@@ -258,6 +276,7 @@ function rateCreature(spell: SpellOption): Rating {
   const { game, playerId, card, face, lands } = spell;
   const { script } = face;
   const arrival = arrivalWorth(spell);
+  if (script.entersAs) return rateCopy(spell);
   let score =
     (face.power ?? 0) * 1.1 +
     (face.toughness ?? 0) * 0.7 +
@@ -281,6 +300,19 @@ function rateCreature(spell: SpellOption): Rating {
     why = 'It makes mana, so your bigger cards arrive sooner.';
   }
   return { score, why };
+}
+
+/** It's as good as the best thing it could copy. */
+function rateCopy({ game, playerId, card, face }: SpellOption): Rating {
+  const { filter } = face.script.entersAs!;
+  const worths = game.players.flatMap((player) =>
+    player.battlefield
+      .map((id) => game.cards[id])
+      .filter((other) => matches(game, other, filter, playerId, card.id))
+      .map((other) => cardValue(game, other)),
+  );
+  if (!worths.length && !face.toughness) return { score: -1, why: '' };
+  return { score: Math.max(2, ...worths), why: 'It copies the best creature you have.' };
 }
 
 const REMOVAL = ['destroy', 'exile', 'damage', 'steal'];
@@ -324,6 +356,8 @@ function whyThisSpell(effects: Effect[], isRemoval: boolean): string {
 function ratePermanent(spell: SpellOption): Rating {
   const { game, playerId, card, face } = spell;
   const { script, loyalty = 0 } = face;
+  if (script.enchant?.players)
+    return { score: 5, why: 'It pays you back every time you attack that player.' };
   if (script.enchant) {
     if (!weakensCreature(script.statics))
       return { score: 3, why: 'It makes one of your creatures a real threat.' };

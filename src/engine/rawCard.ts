@@ -36,4 +36,6 @@ export interface CopyChanges {
   notLegendary?: boolean;
   keywords?: string[];
   subtypes?: string[];
+  /** "Except his name is…" */
+  name?: string;
 }
