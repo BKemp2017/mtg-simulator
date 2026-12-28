@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createDecks } from './decks.mjs';
+import { createMoxfield } from './moxfield.mjs';
 import { createPrecons } from './precons.mjs';
 import { createRules } from './rules.mjs';
 import { createScryfall } from './scryfall.mjs';
@@ -20,6 +21,7 @@ export function createApi(root, { fetchFn } = {}) {
   const parts = [
     createRules({ dir, rules, fetchFn }),
     createDecks({ file: path.join(root, '.data', 'decks.json') }),
+    createMoxfield({ userAgentFile: path.join(root, '.data', 'moxfield-user-agent.txt'), fetchFn }),
     createPrecons({ dir, fetchFn }),
     createScryfall({ dir, fetchFn }),
   ];

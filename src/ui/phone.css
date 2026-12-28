@@ -469,6 +469,16 @@
     flex-wrap: wrap;
     gap: 5px;
   }
+  /* The two groups of small buttons share a line, and the big ones get the next. */
+  .phone .acts::after {
+    content: '';
+    order: 1;
+    flex: 0 0 100%;
+    margin-top: -5px;
+  }
+  .phone .acts > :not(.tools) {
+    order: 2;
+  }
   .phone .acts > .btn {
     flex: 1;
   }
@@ -483,12 +493,13 @@
   }
   .phone .tools {
     display: flex;
-    flex: 1 0 100%;
-    gap: 5px;
+    flex: 1 1 0;
+    gap: 4px;
   }
   .phone .tools .btn {
     flex: 1 0 auto;
     min-height: 36px;
+    padding: 0 7px;
     font-size: 14px;
   }
   .phone .acts > .dim {
@@ -529,6 +540,9 @@
   }
   .phone .log {
     padding: 8px 12px;
+  }
+  .phone .side > header .nav {
+    display: none; /* they're next to the other buttons */
   }
   .phone .side footer {
     padding: 6px 10px;
@@ -710,10 +724,10 @@
     flex: 1 0 100%;
   }
   .phone .tools {
-    flex-wrap: wrap;
+    flex: 1 0 100%;
   }
   .phone .tools .btn {
-    padding: 0 6px;
+    padding: 0 5px;
   }
   .phone .hand {
     display: flex;

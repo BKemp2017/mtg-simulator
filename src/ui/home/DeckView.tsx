@@ -7,6 +7,7 @@ import { CardImage } from '../Card.tsx';
 import type { LoadedDeck, SavedDeck } from '../decks.ts';
 import { DeckNotes } from './DeckNotes.tsx';
 import { ManaCurve } from './ManaCurve.tsx';
+import { moxfieldLink } from './moxfield.ts';
 
 export const deckSize = (deck: Deck) => deck.commanders.length + sum(deck.rows, (row) => row.count);
 
@@ -46,8 +47,13 @@ export function DeckView(props: DeckViewProps) {
             </button>
           )}
           <button className="btn" onClick={onEdit}>
-            Edit list
+            Edit deck
           </button>
+          {saved.moxfield && (
+            <a className="btn quiet" href={moxfieldLink(saved.moxfield)} target="_blank" rel="noreferrer">
+              Moxfield
+            </a>
+          )}
           {!saved.builtin && (
             <button className="btn quiet" onClick={confirmDelete}>
               Delete

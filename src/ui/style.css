@@ -103,6 +103,27 @@ textarea {
   padding: 7px 9px;
   width: 100%;
 }
+.side > header .nav {
+  display: flex;
+}
+a.btn {
+  color: inherit;
+  text-decoration: none;
+}
+.linkrow {
+  display: flex;
+  gap: 8px;
+}
+.linkrow input {
+  flex: 1;
+  min-width: 0;
+}
+.changes {
+  display: grid;
+  gap: 4px;
+  max-height: 130px;
+  overflow: auto;
+}
 .field {
   display: grid;
   gap: 5px;

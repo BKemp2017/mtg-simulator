@@ -13,6 +13,8 @@ export interface SavedDeck {
   commanders?: string[];
   /** Chosen printings, by card name. */
   art?: Record<string, RawCard>;
+  /** The id in its Moxfield link. */
+  moxfield?: string;
   builtin?: boolean;
   /** The file it came from, if it's an official precon. */
   precon?: string;

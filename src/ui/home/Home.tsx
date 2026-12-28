@@ -5,6 +5,8 @@ import { savedGame } from '../resume.ts';
 import type { Setup } from '../start.ts';
 import { buildGame, lastFoes, lastLevel, lastMode } from '../start.ts';
 import { setPref } from '../prefs.ts';
+import { getDef } from '../../engine/cards.ts';
+import { useCloseOnBack } from '../useCloseOnBack.ts';
 import { DeckEditor } from './DeckEditor.tsx';
 import { DeckList } from './DeckList.tsx';
 import { DeckView } from './DeckView.tsx';
@@ -38,6 +40,19 @@ export function Home({ focus, onStart, onResume, onTitle }: HomeProps) {
   /** Who the precon you're picking is for: you, or an opponent by number. */
   const [preconFor, setPreconFor] = useState<'me' | number | null>(null);
 
+  useCloseOnBack(editing !== null || printingsOf !== null || preconFor !== null, () => {
+    setEditing(null);
+    setPrintingsOf(null);
+    setPreconFor(null);
+  });
+
+  /** Remembers the commander the list has now, in case the new list puts another card first. */
+  const editSelected = () =>
+    setEditing({
+      ...editableCopy(selected),
+      commanders:
+        deck?.id === selected.id ? deck.commanders.map((id) => getDef(id).name) : selected.commanders,
+    });
   const changeFoe = (index: number, id: string) => {
     const next = foes.map((foe, i) => (i === index ? id : foe));
     setFoes(next);
@@ -93,7 +108,7 @@ export function Home({ focus, onStart, onResume, onTitle }: HomeProps) {
         busy={busy}
         error={error || startError}
         onRetry={reload}
-        onEdit={() => setEditing(editableCopy(selected))}
+        onEdit={editSelected}
         onDelete={() => remove(selected.id)}
         onPlay={decksOnly ? () => setDecksOnly(false) : undefined}
         onChooseCommander={(name) => changeSelected({ commanders: [name] })}

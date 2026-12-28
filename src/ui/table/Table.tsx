@@ -10,6 +10,7 @@ import type { Coaching } from '../prefs.ts';
 import type { SavedGame } from '../resume.ts';
 import { getCoaching, getPref, setPref } from '../prefs.ts';
 import type { Setup } from '../start.ts';
+import { useCloseOnBack } from '../useCloseOnBack.ts';
 import { Arrows } from './Arrows.tsx';
 import { CardMenu } from './CardMenu.tsx';
 import { ChoiceSheet } from './ChoiceSheet.tsx';
@@ -41,6 +42,7 @@ interface TableProps {
   setup: Setup;
   /** A game to pick up where it left off. */
   saved?: SavedGame;
+  onBack: () => void;
   onTitle: () => void;
   onExit: () => void;
   onAgain: () => void;
@@ -54,7 +56,7 @@ const isAnsweredOnTable = (game: Game, prompt: Prompt | null) =>
   prompt?.kind === 'target' &&
   (prompt.options ?? []).every(({ kind, id }) => kind !== 'card' || game.cards[id].zone === 'battlefield');
 
-export function Table({ setup, saved, onTitle, onExit, onAgain }: TableProps) {
+export function Table({ setup, saved, onBack, onTitle, onExit, onAgain }: TableProps) {
   const phone = usePhone();
   useWakeLock(phone);
   const [coaching, setCoaching] = useState(getCoaching);
@@ -160,6 +162,8 @@ export function Table({ setup, saved, onTitle, onExit, onAgain }: TableProps) {
     changeByHand: (change) => act((game) => changeByHand(game, change)),
     toggleTarget,
     ...cardActions,
+    goBack: onBack,
+    goHome: onTitle,
     say,
     openMenu: setMenu,
     showCard: (card, event) => {
@@ -175,6 +179,17 @@ export function Table({ setup, saved, onTitle, onExit, onAgain }: TableProps) {
     },
   };
   const main = mainButton(table);
+
+  const closeEverything = () => {
+    setMenu(null);
+    setZoom(null);
+    setBrowsing(null);
+    setXChoice(null);
+    setTokensFor(null);
+    setPanelOpen(false);
+  };
+  const isAnythingOpen = !!(menu || zoom || browsing || xChoice || tokensFor !== null || panelOpen);
+  useCloseOnBack(isAnythingOpen, closeEverything);
 
   useKeyboard({
     undo: undoMove,
@@ -225,7 +240,6 @@ export function Table({ setup, saved, onTitle, onExit, onAgain }: TableProps) {
           open={panelOpen}
           canUndo={canUndo}
           undo={undoMove}
-          onTitle={onTitle}
           speed={speed}
           setSpeed={(speed) => {
             setSpeed(speed);

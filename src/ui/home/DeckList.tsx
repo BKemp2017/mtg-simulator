@@ -28,7 +28,7 @@ export function DeckList({ decks, selectedId, select, onAdd, onBrowsePrecons, on
   return (
     <aside className="decks">
       <button className="btn quiet backbtn" onClick={onTitle}>
-        ‹ Main menu
+        ‹ Home
       </button>
       <button className="btn main" onClick={onAdd}>
         Add a deck

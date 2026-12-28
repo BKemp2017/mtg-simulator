@@ -1,5 +1,4 @@
 // Switches between the title screen, the setup screen and the game.
-import { useState } from 'react';
 import { goFullscreen } from './fullscreen.ts';
 import { Home } from './home/Home.tsx';
 import { isPhone } from './phone.ts';
@@ -8,6 +7,7 @@ import { clearGame, savedGame } from './resume.ts';
 import type { Setup } from './start.ts';
 import { Table } from './table/Table.tsx';
 import { Title } from './Title.tsx';
+import { useScreens } from './useScreens.ts';
 
 type Screen =
   | { at: 'title' }
@@ -16,35 +16,35 @@ type Screen =
   | { at: 'game'; key: number; setup: Setup; saved?: SavedGame };
 
 export function App() {
-  const [screen, goTo] = useState<Screen>({ at: 'title' });
+  const { screen, previous, open, replace, back, home } = useScreens<Screen>({ at: 'title' });
   const start = (setup: Setup) => {
     if (isPhone()) goFullscreen();
-    goTo({ at: 'game', key: Date.now(), setup });
+    open({ at: 'game', key: Date.now(), setup });
   };
   const resume = () => {
     if (isPhone()) goFullscreen();
     const saved = savedGame();
-    if (saved) goTo({ at: 'game', key: Date.now(), setup: saved.setup, saved });
+    if (saved) open({ at: 'game', key: Date.now(), setup: saved.setup, saved });
   };
   switch (screen.at) {
     case 'title':
-      return <Title onStart={start} onResume={resume} onHome={(focus) => goTo({ at: 'home', focus })} />;
+      return <Title onStart={start} onResume={resume} onHome={(focus) => open({ at: 'home', focus })} />;
     case 'home':
-      return (
-        <Home focus={screen.focus} onStart={start} onResume={resume} onTitle={() => goTo({ at: 'title' })} />
-      );
+      return <Home focus={screen.focus} onStart={start} onResume={resume} onTitle={home} />;
     case 'game':
       return (
         <Table
           key={screen.key}
           setup={screen.setup}
           saved={screen.saved}
-          onTitle={() => goTo({ at: 'title' })}
+          onBack={back}
+          onTitle={home}
           onExit={() => {
             clearGame();
-            goTo({ at: 'home', focus: 'play' });
+            if (previous?.at === 'home') back();
+            else replace({ at: 'home', focus: 'play' });
           }}
-          onAgain={() => start(screen.setup)}
+          onAgain={() => replace({ at: 'game', key: Date.now(), setup: screen.setup })}
         />
       );
   }

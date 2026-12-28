@@ -13,20 +13,24 @@ interface SidePanelProps {
   open: boolean;
   canUndo: boolean;
   undo: () => void;
-  onTitle: () => void;
   speed: Speed;
   setSpeed: (speed: Speed) => void;
   setCoaching: (coaching: Coaching) => void;
 }
 
-export function SidePanel({ open, canUndo, undo, onTitle, speed, setSpeed, setCoaching }: SidePanelProps) {
-  const { game, coaching } = useTable();
+export function SidePanel({ open, canUndo, undo, speed, setSpeed, setCoaching }: SidePanelProps) {
+  const { game, coaching, goBack, goHome } = useTable();
   return (
     <aside className={`side ${open ? 'open' : ''}`}>
       <header>
-        <button className="btn quiet" onClick={onTitle} title="Your game is saved">
-          Menu
-        </button>
+        <div className="nav">
+          <button className="btn quiet" onClick={goBack} title="Your game is saved">
+            ‹ Back
+          </button>
+          <button className="btn quiet" onClick={goHome} title="Your game is saved">
+            Home
+          </button>
+        </div>
         <span className="dim">Turn {game.turn}</span>
         <button className="btn" disabled={!canUndo} onClick={undo}>
           Undo

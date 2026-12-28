@@ -12,6 +12,7 @@
     "build": "tsc --noEmit && vite build",
     "start": "npm run build && node server/index.mjs",
     "service": "bash scripts/install-service.sh",
+    "update": "bash scripts/update.sh",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "test:coverage": "vitest run --coverage --coverage.include='src/**' --coverage.include='server/**'",

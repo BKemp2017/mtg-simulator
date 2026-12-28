@@ -64,7 +64,7 @@ export function GameOver(props: GameOverProps) {
             New game
           </button>
           <button className="btn quiet" onClick={onTitle}>
-            Main menu
+            Home
           </button>
         </div>
       </div>

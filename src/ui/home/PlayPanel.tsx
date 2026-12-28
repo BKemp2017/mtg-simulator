@@ -65,7 +65,7 @@ export function PlayPanel(props: PlayPanelProps) {
       <h2>Play</h2>
       {onResume && (
         <button className="btn main" onClick={onResume}>
-          Resume your last game
+          Continue your game
         </button>
       )}
       <div role="radiogroup" aria-label="Game type">

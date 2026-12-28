@@ -79,7 +79,7 @@ function LastRivalMove() {
 }
 
 function Buttons({ main, canUndo, undo, panelOpen, setPanelOpen }: MiddleBarProps) {
-  const { game, phone, decision, selection, hints, act } = useTable();
+  const { game, phone, decision, selection, hints, act, goBack, goHome } = useTable();
   const canGoFullscreen = useCanGoFullscreen();
   const selectAll = () =>
     selection.attackWith(game.players[ME].battlefield.filter((id) => canAttack(game, game.cards[id])));
@@ -91,17 +91,27 @@ function Buttons({ main, canUndo, undo, panelOpen, setPanelOpen }: MiddleBarProp
     <div className="acts">
       {phone && (
         <div className="tools">
+          <button className="btn quiet" onClick={goBack}>
+            ‹ Back
+          </button>
+          <button className="btn quiet" onClick={goHome}>
+            Home
+          </button>
+          {canGoFullscreen && (
+            <button className="btn quiet" onClick={goFullscreen} aria-label="Full screen">
+              <FullScreenIcon />
+            </button>
+          )}
+        </div>
+      )}
+      {phone && (
+        <div className="tools">
           <button className="btn quiet" disabled={!canUndo} onClick={undo}>
             Undo
           </button>
           {hints.available && (
             <button className="btn hintb" onClick={showHint}>
               Hint
-            </button>
-          )}
-          {canGoFullscreen && (
-            <button className="btn quiet" onClick={goFullscreen}>
-              Full screen
             </button>
           )}
           <button className="btn" onClick={() => setPanelOpen(!panelOpen)}>
@@ -129,6 +139,12 @@ function Buttons({ main, canUndo, undo, panelOpen, setPanelOpen }: MiddleBarProp
     </div>
   );
 }
+
+const FullScreenIcon = () => (
+  <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
+    <path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" />
+  </svg>
+);
 
 function WhoseMove() {
   const { game, phone, decision, thinking } = useTable();

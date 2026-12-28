@@ -53,6 +53,10 @@ export interface TableTools {
   clickCard: (id: number, event: MouseEvent) => void;
   clickPlayer: (id: number) => void;
 
+  /** Leaves the table. The game is saved, and Continue returns to it. */
+  goBack: () => void;
+  goHome: () => void;
+
   say: (message: string) => void;
   openMenu: (menu: MenuRequest) => void;
   /** Shows a big version of the card next to the pointer. */

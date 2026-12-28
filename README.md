@@ -23,13 +23,19 @@ The first time you load a deck, its cards are downloaded from Scryfall into `.ca
 
 ### Keep it running in the background
 
-On Linux with systemd, this builds the game, runs it all the time and starts it again after a reboot:
+On Linux with systemd, this builds the game, runs it all the time, and starts and updates it after every reboot:
 
 ```sh
 npm run service
 ```
 
-Run it again after `git pull` to update. To remove it: `systemctl --user disable --now commander-trainer`.
+You only need to run it once. After a reboot the game starts right away, before you log in. Then it checks GitHub, and if there's a new version it rebuilds and restarts. If you're offline or something fails, you keep the version you have.
+
+- To update without rebooting: `npm run update`
+- To see what the last update did: `journalctl --user -u commander-trainer-update`
+- To remove it: `systemctl --user disable --now commander-trainer commander-trainer-update`
+
+Updates only happen on the `main` branch, and never overwrite files you've changed.
 
 ## Play on your phone
 
@@ -48,7 +54,7 @@ Only devices on your Tailscale network can open it. Anyone on that network can a
 
 On the phone: tap a card to see it large with everything you can do. Hold a card to look closer when choosing. **Hint** and **Log** slide in from the side.
 
-It works upright and sideways. Cards show their name, art, cost and size in letters you can read, and one line always says what the game is waiting for. Opponents' lands are shown as a count, such as `Lands 2/5` for 2 untapped of 5; tap it to see them. Starting a game hides the browser's bars. If they come back, tap **Full screen**.
+It works upright and sideways. Cards show their name, art, cost and size in letters you can read, and one line always says what the game is waiting for. Opponents' lands are shown as a count, such as `Lands 2/5` for 2 untapped of 5; tap it to see them. Starting a game hides the browser's bars. If they come back, tap the full screen button, the one with four corners.
 
 ## Main menu
 
@@ -56,6 +62,8 @@ It works upright and sideways. Cards show their name, art, cost and size in lett
 - **Quick play** starts right away with your last deck, mode and opponents.
 - **New game** lets you choose everything first.
 - **Decks** is for adding, editing and browsing decks.
+
+In a game, **Back** returns to the screen you came from and **Home** goes to the main menu. Your browser's Back button and your phone's Back gesture work too. The game is saved, so **Continue** picks it up again.
 
 The background is your commander's art, from the last deck you played or your newest one. Until you've played or added a deck, it shows the Magic card back.
 
@@ -72,6 +80,14 @@ Choose **Add a deck** and paste a list, with your commander first. These all wor
 ```
 
 That covers TCGplayer Mass Entry and exports from Moxfield, Archidekt and Arena. A set code picks that printing. You can also click any card in the deck view to choose different art.
+
+### Edit a deck, or keep it in step with Moxfield
+
+**Edit deck** opens the list, where you can type changes or replace it. Before you save, it shows which cards you're adding and removing. Your commander stays chosen as long as it's still in the list.
+
+Add the deck's Moxfield link to keep it with the deck. When the deck changes there, press **Edit deck**, then **Open**, copy the list on Moxfield, come back and press **Paste list**.
+
+Moxfield only lets approved apps load a deck straight from its link. To turn that on, ask support@moxfield.com for permission and a User-Agent, and save it on one line in `.data/moxfield-user-agent.txt`. A **Get list** button then appears next to the link. Until then the game never contacts Moxfield. The deck has to be public or unlisted.
 
 ## Ways to play
 

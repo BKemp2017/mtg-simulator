@@ -7,7 +7,7 @@ import { CardImage } from '../Card.tsx';
 import { classes, useTable } from './TableContext.ts';
 
 export function ChoiceSheet({ prompt }: { prompt: Prompt }) {
-  const { hints } = useTable();
+  const { hints, goBack } = useTable();
   const [lookingAtTable, setLookingAtTable] = useState(false);
   const { level, hint } = hints;
   if (lookingAtTable)
@@ -25,9 +25,16 @@ export function ChoiceSheet({ prompt }: { prompt: Prompt }) {
             <h2>{prompt.title}</h2>
             {prompt.text && <p>{prompt.text}</p>}
           </div>
-          <button className="btn quiet" onClick={() => setLookingAtTable(true)}>
-            Look at the table
-          </button>
+          <div className="rowbtns">
+            {isMulligan && (
+              <button className="btn quiet" onClick={goBack}>
+                ‹ Back
+              </button>
+            )}
+            <button className="btn quiet" onClick={() => setLookingAtTable(true)}>
+              Look at the table
+            </button>
+          </div>
         </header>
         <div className={`grid pick ${isMulligan ? 'mull' : ''}`}>
           {prompt.options?.map((target) => (

@@ -63,7 +63,7 @@ describe('on a computer', () => {
       expect(await button(page, /^Continue/).count()).toBe(0);
       await startGame(page);
       expect(await page.locator('.hand .hc').count()).toBeGreaterThanOrEqual(7);
-      await button(page, 'Menu').click();
+      await button(page, 'Home').click();
       await button(page, /^Continue/).click();
       expect(await page.locator('.seat.mine').count()).toBe(1);
     }));
@@ -360,4 +360,72 @@ describe('choosing a creature type', () => {
         await button(page, 'Robot').click();
         await page.locator('.seat.mine .pc', { hasText: 'Robot' }).waitFor();
       }));
+});
+
+describe('getting around', () => {
+  for (const [device, options] of [
+    ['computer', DESKTOP],
+    ['phone', PHONE],
+  ] as const)
+    it(`goes back and home from a game on a ${device}, and keeps the game`, () =>
+      withPage(options, async (page) => {
+        const isAtSetup = () => button(page, 'Start game').waitFor();
+        const isAtHome = () => button(page, /^Quick play/).waitFor();
+        await button(page, /^New game/).click();
+        await button(page, 'Start game').click();
+        // From the opening hand, with the button there.
+        await page.getByRole('dialog').getByRole('button', { name: '‹ Back' }).click();
+        await isAtSetup();
+        await button(page, /^Continue/).click();
+        await button(page, 'Keep').click();
+        // The browser's own Back, or a phone's gesture.
+        await page.goBack();
+        await isAtSetup();
+        await button(page, /^Continue/).click();
+        await page.locator('.acts, .side').getByRole('button', { name: 'Home', exact: true }).first().click();
+        await isAtHome();
+        await button(page, /^Continue/).click();
+        await page.locator('.acts, .side').getByRole('button', { name: '‹ Back' }).first().click();
+        await isAtHome();
+      }));
+
+  it('still works after a reload', () =>
+    withPage(DESKTOP, async (page) => {
+      await startGame(page);
+      await page.reload();
+      await button(page, /^Continue/).click();
+      await button(page, '‹ Back').click();
+      await button(page, /^Quick play/).waitFor();
+      expect(await page.locator('.table').count()).toBe(0);
+    }));
+});
+
+describe('editing a deck', () => {
+  it('keeps the Moxfield link and shows what a pasted list changes', () =>
+    withPage({ ...DESKTOP, permissions: ['clipboard-read', 'clipboard-write'] }, async (page) => {
+      const copy = (text: string) => page.evaluate((text) => navigator.clipboard.writeText(text), text);
+      await button(page, /^Decks/).click();
+      await button(page, 'Add a deck').click();
+      // A link pasted as the list ends up in the link box.
+      await copy('https://www.moxfield.com/decks/abc123XYZ');
+      await button(page, 'Paste list').click();
+      await page.getByRole('link', { name: 'Open' }).waitFor();
+      await copy('1 Kaalia of the Vast\n1 Sol Ring\n98 Swamp');
+      await button(page, 'Paste list').click();
+      await button(page, 'Save deck').click();
+      const link = page.getByRole('link', { name: 'Moxfield' });
+      expect(await link.getAttribute('href')).toBe('https://moxfield.com/decks/abc123XYZ');
+      await page.getByText('100 cards', { exact: true }).waitFor();
+
+      await button(page, 'Edit deck').click();
+      await copy('1 Arcane Signet\n1 Kaalia of the Vast\n98 Swamp');
+      await button(page, 'Paste list').click();
+      await page.getByText('Adding', { exact: true }).waitFor();
+      const changes = await page.locator('.changes').innerText();
+      expect(changes).toContain('Adding Arcane Signet');
+      expect(changes).toContain('Removing Sol Ring');
+      await button(page, 'Save deck').click();
+      await button(page, /Arcane Signet/).waitFor();
+      expect(await page.getByLabel('Commander').innerText()).toContain('Kaalia of the Vast');
+    }));
 });
