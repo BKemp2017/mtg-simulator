@@ -6,7 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error plain JavaScript module
 import { createRules, fingerprints } from '../server/rules.mjs';
 import { define, getDef } from '../src/engine/cards.ts';
-import { bracketOf, checkDeck } from '../src/engine/deck.ts';
+import { bracketOf, bracketRulesMayBeOld, howToLower } from '../src/engine/bracket.ts';
+import { checkDeck } from '../src/engine/deck.ts';
 import rules from '../src/data/rules.json' with { type: 'json' };
 import type { RawCard } from '../src/engine/types.ts';
 import { clearGame, saveGame, savedGame } from '../src/ui/resume.ts';
@@ -56,6 +57,38 @@ describe('brackets', () => {
     ).toBe(5);
     expect(bracketOf(deck(['Mana Vault', 'Chrome Mox', 'Mox Opal', 'Ancient Tomb'].map(gc))).number).toBe(5);
     expect(bracketOf(deck([gc('Armageddon')])).number).toBe(5);
+  });
+  const turn = (name: string, text: string) => row(card(name, 'Sorcery', { cost: '{4}{U}', text }));
+  const warp = turn('Warp', 'Take an extra turn after this one.');
+  it('one extra turn is fine, but planning on more is 4', () => {
+    expect(bracketOf(deck([warp])).number).toBe(2);
+    expect(
+      bracketOf(deck([turn('Gift', 'Target opponent takes an extra turn after this one.'), warp])).number,
+    ).toBe(2);
+    expect(
+      bracketOf(deck([warp, turn('Warp 2', 'Target player takes an extra turn after this one.')])).number,
+    ).toBe(4);
+    expect(
+      bracketOf(deck([turn('Stretch', 'Target player takes two extra turns after this one.')])).number,
+    ).toBe(4);
+  });
+  it('a two-card combo is 4, but half of one is nothing', () => {
+    expect(bracketOf(deck([gc('Exquisite Blood')])).number).toBe(2);
+    const { number, reasons } = bracketOf(deck(['Exquisite Blood', 'Sanguine Bond'].map(gc)));
+    expect(number).toBe(4);
+    expect(reasons[0].text).toContain('Exquisite Blood with Sanguine Bond');
+  });
+  it('says how to get lower', () => {
+    expect(howToLower(bracketOf(deck([gc('Necropotence')])))).toBe(
+      'To make it Bracket 1 or 2: take out Necropotence.',
+    );
+    const four = ['Rhystic Study', 'Farewell', 'The One Ring', 'Gamble'].map(gc);
+    expect(howToLower(bracketOf(deck(four)))).toBe('To make it Bracket 3: take out 1 Game Changer.');
+    expect(howToLower(bracketOf(deck([gc('Plain Rock')])))).toBe('');
+  });
+  it('knows when its own rules may be out of date', () => {
+    expect(bracketRulesMayBeOld('2027-03-07')).toBe(false);
+    expect(bracketRulesMayBeOld('2027-03-08')).toBe(true);
   });
   it("Scryfall's live flag beats the built-in list", () => {
     expect(

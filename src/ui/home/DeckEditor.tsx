@@ -3,6 +3,7 @@ import type { ChangeEvent, FormEvent } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { changesBetween, keepsCommanders } from '../../engine/deckChanges.ts';
 import type { SavedDeck } from '../decks.ts';
+import { LiveBracket } from './BracketBox.tsx';
 import { fetchMoxfieldDeck, isMoxfieldApproved, moxfieldId, moxfieldLink } from './moxfield.ts';
 
 interface DeckEditorProps {
@@ -124,6 +125,7 @@ export function DeckEditor({ deck, save, close }: DeckEditorProps) {
           />
         </label>
         {deck.text && <Changes from={deck.text} to={text} />}
+        <LiveBracket deck={deck} text={text} />
         {problem && (
           <p className="alert" role="alert">
             {problem}

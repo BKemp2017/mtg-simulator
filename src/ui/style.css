@@ -1710,7 +1710,38 @@ path.ln {
   overflow: auto;
 }
 .bracket {
-  margin-top: 6px;
+  display: grid;
+  gap: 6px;
+  margin: 6px 0 14px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--raise);
+}
+.bracket h3,
+.bracket p,
+.bracket ul {
+  margin: 0;
+}
+.bracket ul {
+  padding-left: 18px;
+}
+.bracket.live {
+  margin: 0;
+  padding: 8px 12px;
+}
+.bmeter {
+  display: inline-flex;
+  gap: 3px;
+  margin-right: 6px;
+}
+.bmeter i {
+  width: 14px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--line);
+}
+.bmeter i.on {
+  background: var(--gold);
 }
 
 /* ===== phones (touch only; computers never match these) ===== */

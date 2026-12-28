@@ -5,6 +5,7 @@ import { canCommand } from '../../engine/deck.ts';
 import { sum } from '../../engine/state.ts';
 import { CardImage } from '../Card.tsx';
 import type { LoadedDeck, SavedDeck } from '../decks.ts';
+import { BracketBox } from './BracketBox.tsx';
 import { DeckNotes } from './DeckNotes.tsx';
 import { ManaCurve } from './ManaCurve.tsx';
 import { moxfieldLink } from './moxfield.ts';
@@ -74,6 +75,7 @@ export function DeckView(props: DeckViewProps) {
       )}
       {deck && (
         <>
+          <BracketBox deck={deck} />
           <DeckNotes deck={deck} onRetry={onRetry} />
           <CommanderSection {...props} deck={deck} />
           <CardSections rows={deck.rows} onChoosePrinting={props.onChoosePrinting} />

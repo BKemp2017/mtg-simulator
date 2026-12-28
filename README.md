@@ -194,9 +194,18 @@ This version was checked against the Comprehensive Rules of November 6, 2026 and
 
 - **Updates by itself:** card wording, the banned list and the Game Changers list, from Scryfall. They're refreshed when you load a deck, if the saved copy is more than two days old.
 - **Tells you:** once a day it looks for a new edition of the Comprehensive Rules. If one is out, it compares the 128 rules this game relies on, and the button on the main menu shows you which of those changed.
-- **Needs new code:** a program can't safely rewrite its own referee, so changes to how the rules work need an update to this repository. After updating the engine, run `node scripts/rules-snapshot.mjs "MagicCompRules YYYYMMDD.txt" YYYY-MM-DD` to record the edition it was checked against. The bracket limits, fast mana and mass land denial lists are in `src/data/rules.json`.
+- **Needs new code:** a program can't safely rewrite its own referee, so changes to how the rules work need an update to this repository. After updating the engine, run `node scripts/rules-snapshot.mjs "MagicCompRules YYYYMMDD.txt" YYYY-MM-DD` to record the edition it was checked against. The bracket limits and the fast mana, mass land denial and combo lists are in `src/data/rules.json`.
 
-The deck view also estimates your deck's bracket from its Game Changers, fast mana and mass land denial. It can't spot two-card combos.
+### Your deck's bracket
+
+The deck view shows your deck's Commander bracket, why it's there, and what to take out to get one lower. It updates whenever the deck changes, and while you edit a list you see what the bracket would be before you save.
+
+It checks the official limits of December 14, 2026: Game Changers, permanent fast mana, mass land denial, two-card combos and more than one extra turn. The result is the lowest bracket that fits, because a list can't show how you plan to play:
+
+- Brackets 1 and 2 have the same limits, so it says "Bracket 1 or 2".
+- It knows about 60 common two-card combos, not every one. The official rules have no list of mass land denial cards, so that list is this project's own.
+- One card that gives you two extra turns, such as Time Stretch, counts as more than one extra turn. The official article doesn't mention that case.
+- New Game Changers arrive by themselves. New limits need an update to this game, and the deck view says so once the next official update is due.
 
 ### Simplified for now
 

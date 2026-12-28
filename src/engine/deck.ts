@@ -1,7 +1,6 @@
 // Deck list text -> entries, and the Commander deck-building rules.
 import type { CardDef, Face, RawCard } from './types.ts';
 import { getDef } from './cards.ts';
-import rules from '../data/rules.json' with { type: 'json' };
 
 export interface Entry {
   count: number;
@@ -175,37 +174,6 @@ export function guessCommander(found: FoundEntry[], define: (card: RawCard) => C
       deckColors.every((color) => item.card.color_identity?.includes(color)),
   );
   return fits ? [fits.card.id] : [];
-}
-
-export interface Bracket {
-  number: number;
-  name: string;
-  changers: string[];
-  fast: string[];
-  land: string[];
-  date: string;
-}
-
-/**
- * Brackets are a guide to deck strength. Combos and intent can't be read from a list, so this is the
- * lowest bracket that fits.
- */
-export function bracketOf(deck: Deck): Bracket {
-  const { brackets, gameChangers, fastMana, massLand, date } = rules.commander;
-  const cards = [...deck.commanders, ...deck.rows.map((row) => row.def)].map(getDef);
-  // Scryfall's own flag is always current. The list in rules.json is for cards saved without it.
-  const hasFlags = cards.some((card) => card.raw.game_changer !== undefined);
-  const isChanger = (card: CardDef) => (hasFlags ? card.raw.game_changer : gameChangers.includes(card.name));
-  const changers = cards.filter(isChanger).map((card) => card.name);
-  const fast = changers.filter((name) => fastMana.includes(name));
-  const land = cards.map((card) => card.name).filter((name) => massLand.includes(name));
-
-  const [, core, , , unlimited] = brackets;
-  let bracket = core; // with no Game Changers, 1 and 2 look the same from a list
-  if (land.length) bracket = unlimited;
-  else if (changers.length)
-    bracket = brackets.find(({ gc, fast: most }) => changers.length <= gc && fast.length <= most)!;
-  return { number: bracket.n, name: bracket.name, changers, fast, land, date };
 }
 
 /** Everything about the deck that breaks a rule. Nothing here stops you from playing it. */

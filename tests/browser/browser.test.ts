@@ -210,6 +210,17 @@ describe('on a computer', () => {
       await page.getByLabel('Commander', { exact: true }).selectOption({ label: 'Kaalia of the Vast' });
       await page.waitForSelector('.cmdcards .ci >> text=Kaalia of the Vast');
       expect(await page.locator('.bracket').innerText()).toContain('Bracket 1 or 2');
+
+      // The bracket follows the list while you edit it, and again once it's saved.
+      await button(page, 'Edit deck').click();
+      const live = page.locator('.bracket.live');
+      await live.getByText('Bracket 1 or 2').waitFor();
+      await page.locator('textarea').fill('1 Kaalia of the Vast\n1 Armageddon\n98 Mountain');
+      await live.getByText('Bracket 5, Unlimited').waitFor();
+      expect(await live.innerText()).toContain('was Bracket 1 or 2');
+      await button(page, 'Save deck').click();
+      await page.locator('.bracket h3').getByText('Bracket 5, Unlimited').waitFor();
+      expect(await page.locator('.bracket').innerText()).toContain('take out Armageddon');
     }));
 
   it('picks a precon as the opponent', () =>
