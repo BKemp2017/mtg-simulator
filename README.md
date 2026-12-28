@@ -6,52 +6,83 @@ A local game for learning Magic: The Gathering's Commander format by playing it.
 
 It runs on your own computer. It only needs the internet to download cards and precons, look for new rules, and update itself. No AI runs while you play: the hints and computer opponents are ordinary code.
 
-## Run it
+## Set it up
 
-You need [Node.js](https://nodejs.org) 22.12 or newer (`node -v` shows yours). Pop!_OS 22.04 ships an older one, so use [nvm](https://github.com/nvm-sh/nvm): `nvm install 22`.
+### On your computer
+
+**1. Install [Node.js](https://nodejs.org) 22.12 or newer.** To see which version you have, run `node -v`. If your Linux version comes with an older one, as Pop!_OS 22.04 does, install [nvm](https://github.com/nvm-sh/nvm), then run `nvm install 22`.
+
+**2. Clone the repo.** You need [Git](https://git-scm.com/downloads) for this.
 
 ```sh
 git clone https://github.com/BKemp2017/mtg-simulator.git
 cd mtg-simulator
-npm install
-npm start
 ```
 
-Then open <http://localhost:5180>. Set `PORT` to use a different port.
+**3. Start it.**
 
-The first time you load a deck, its cards are downloaded from Scryfall into `.card-cache/`. After that, they also work offline, and so do the pictures you've already seen.
-
-### Keep it running in the background
-
-On Linux with systemd, this builds the game, runs it all the time, and starts and updates it after every reboot:
+On Linux with systemd (most versions have it), this installs everything and keeps the game running in the background, even after a reboot:
 
 ```sh
 npm run service
 ```
 
-You only need to run it once. After a reboot the game starts right away, before you log in. (If the installer says it couldn't turn that on, run the command it shows.) Then it checks GitHub, and if there's a new version it rebuilds and restarts. If you're offline or something fails, you keep the version you have.
+On Windows, a Mac, or Linux without systemd, run this instead. The game runs until you close that window, and you start it again with `npm start`:
 
-- To update without rebooting: `npm run update`
-- To use a different port: `PORT=5190 npm run service`, and put the same `PORT=5190` in front of `npm run update`
-- To see what the last update did: `journalctl --user -u commander-trainer-update`
-- To remove it: `systemctl --user disable --now commander-trainer commander-trainer-update`
+```sh
+npm install
+npm start
+```
 
-Updates only happen on the `main` branch, and never overwrite files you've changed.
+**4. Open <http://localhost:5180>** in your browser. That's it. The first time you load a deck, its cards take a moment to download.
 
-## Play on your phone
+### On your phone (optional)
 
-The game has a phone layout with touch controls. It never changes how the game looks on a computer. The game keeps running on your computer, and [Tailscale](https://tailscale.com) gives your phone a private way to reach it.
+The game keeps running on your computer, and [Tailscale](https://tailscale.com), a free private network, lets your phone reach it. Do the steps above first.
 
-1. Set up the background service above, so the game is always there.
-2. On the computer, give it a private address. Run `tailscale serve status` first and pick a port that isn't listed, such as 8445:
+**1. Install Tailscale** on [your computer and your phone](https://tailscale.com/download), and sign in to the same account on both.
 
-   ```sh
-   sudo tailscale serve --bg --https=8445 5180
-   ```
+**2. Share the game with your phone.** On the computer, run:
 
-3. With Tailscale connected on your phone, open the address it prints in Chrome, then choose **Add to Home screen** from the menu.
+```sh
+sudo tailscale serve --bg --https=8445 5180
+```
 
-Only devices on your Tailscale network can open it. Anyone on that network can also see and change your saved decks, because there is no login. Decks are shared between devices. A game in progress stays on the device where you started it, and you can resume it there.
+On Windows or a Mac, leave out `sudo`. If it asks you to turn on HTTPS, open the link it shows and approve it, then run the command again. If you already use Tailscale to share other things, run `tailscale serve status` first and pick a port that isn't listed instead of 8445.
+
+**3. Open the address it prints** in Chrome on your phone, with Tailscale connected.
+
+**4. Add it to your home screen** from Chrome's menu, so it opens like an app.
+
+### Update to the newest version
+
+With the background service, it updates by itself after every reboot. To update right now:
+
+```sh
+npm run update
+```
+
+Without the service, run this in the `mtg-simulator` folder:
+
+```sh
+git pull
+npm install
+npm start
+```
+
+### Good to know
+
+- **Offline:** cards are saved in `.card-cache/`, so decks you've loaded also work offline, and so do the pictures you've already seen.
+- **If an update fails** or you're offline, you keep the version you have. Updates only happen on the `main` branch, and never overwrite files you've changed.
+- **If the service says it couldn't turn on start-at-boot,** run the command it shows.
+- **See what the last update did:** `journalctl --user -u commander-trainer-update`
+- **Remove the service:** `systemctl --user disable --now commander-trainer commander-trainer-update`
+- **Use a different port:** `PORT=5190 npm run service`, and put the same `PORT=5190` in front of `npm run update`. Use that number in the Tailscale command too.
+- **Who can open it:** only devices on your Tailscale network. Anyone on that network can also see and change your saved decks, because there is no login.
+
+## Playing on a phone
+
+The phone has its own layout with touch controls. It never changes how the game looks on a computer. Decks are shared between devices. A game in progress stays on the device where you started it, and you can resume it there.
 
 On the phone: tap a card to see it large with everything you can do. Hold a card to look closer when choosing. **Hint** and **Log** slide in from the side.
 
