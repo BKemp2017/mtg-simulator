@@ -180,7 +180,7 @@ The deck view also estimates your deck's bracket from its Game Changers, fast ma
 
 ## How it's put together
 
-Every source file starts with what it's for, and none is much over 500 lines.
+Every source file starts with what it's for. Code files are kept under about 550 lines; the two style sheets in `src/ui/` are longer.
 
 | Folder | What's in it |
 | --- | --- |
