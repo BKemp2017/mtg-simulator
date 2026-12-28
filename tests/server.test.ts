@@ -78,3 +78,22 @@ it('downloads a card once, fixes typos, and only fetches images from Scryfall', 
   expect((await call(handle, 'GET', '/img/normal/..%2f..%2fetc-front.jpg')).code).toBe(404);
   expect(calls.some((c) => c.includes('evil'))).toBe(false);
 });
+
+it('finds a card by the special name on one of its printings', async () => {
+  const double = { ...sol, name: 'Spark Double', flavor_name: "Loki's Double" };
+  const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+  for (const inCollection of [true, false]) {
+    const fetchFn = async (url: string) => {
+      if (url.includes('collection')) return reply({ data: inCollection ? [double] : [] });
+      if (url.includes('/cards/search') && decodeURIComponent(url).includes(`!"Loki's Double"`))
+        return reply({ data: [double] });
+      return reply({}, 404);
+    };
+    const handle = createScryfall({ dir: await mkdtemp(path.join(tmpdir(), 'mtg-')), fetchFn, gap: 0 });
+    const entries = [{ name: "Loki's Double" }, ...(inCollection ? [] : [{ name: 'Nonsense' }])];
+    const { cards, offline } = (await call(handle, 'POST', '/api/cards', { entries })).json();
+    expect(cards[0].name).toBe('Spark Double');
+    expect(cards[1] ?? null).toBe(null);
+    expect(offline).toBe(false);
+  }
+});

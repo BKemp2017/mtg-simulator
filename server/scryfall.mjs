@@ -97,7 +97,11 @@ export function createScryfall({
       const unknown = await lookUp([...withoutSet, ...wrongSet], { matchSet: false });
       for (const i of unknown.slice(0, MOST_TYPOS)) {
         const response = await callApi(`/cards/named?fuzzy=${encodeURIComponent(entries[i].name)}`);
-        if (response.ok) await found(i, await response.json());
+        // The search also knows special names, such as "Loki's Double" for Spark Double.
+        const card = response.ok
+          ? await response.json()
+          : (await search(`${exactName(entries[i].name)} game:paper`, ''))?.[0];
+        if (card) await found(i, card);
       }
     } catch (error) {
       offline = true;
@@ -262,13 +266,14 @@ function createQueue({ fetchFn, gap }) {
 const frontName = (name) => name.split(' // ')[0];
 const exactName = (name) => `!"${name.replace(/"/g, '')}"`;
 
-/** Matches the whole name, the front, or either side. */
+/** Matches the whole name, the front, either side, or the special name on this printing. */
 function hasName(card, wanted) {
   const name = card.name.toLowerCase();
   const full = wanted.toLowerCase();
   const front = frontName(full);
   return (
     name === full ||
+    card.flavor_name?.toLowerCase() === full ||
     frontName(name) === front ||
     !!card.card_faces?.some((face) => face.name.toLowerCase() === front)
   );

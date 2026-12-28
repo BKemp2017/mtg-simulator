@@ -1,6 +1,7 @@
 // Reading deck lists, and the rules for building a deck.
-import { expect, it } from 'vitest';
-import { checkDeck, parseList } from '../src/engine/deck.ts';
+import { describe, expect, it } from 'vitest';
+import { getDef } from '../src/engine/cards.ts';
+import { checkDeck, guessCommander, parseList } from '../src/engine/deck.ts';
 import { card, land } from './helpers.ts';
 
 it('reads TCGplayer, Moxfield and Arena lines', () => {
@@ -32,4 +33,34 @@ it('checks size, singleton, colors and bans', () => {
   expect(bad).toContain('2 copies of Dup');
   expect(bad).toContain('Blue is outside');
   expect(bad).toContain('Nope is banned');
+});
+
+describe('a commander set apart from the list, like a Moxfield export', () => {
+  const doom = getDef(card('Doom', 'Legendary Creature — Human Villain', { cost: '{B}', pt: '3/3' })).raw;
+  const loki = getDef(card('Loki', 'Legendary Creature — God Villain', { cost: '{B}', pt: '3/3' })).raw;
+  const rock = getDef(card('Rock', 'Artifact', { cost: '{1}' })).raw;
+  const others = Array.from({ length: 20 }, (_, i) => `1 Card ${i}`).join('\n');
+  const read = (text: string) => {
+    const { entries } = parseList(text);
+    const found = entries.flatMap((entry) => {
+      const raw = [doom, loki, rock].find(({ name }) => name === entry.name);
+      return raw ? [{ entry, card: raw }] : [];
+    });
+    return {
+      total: entries.reduce((sum, { count }) => sum + count, 0),
+      commanders: guessCommander(found, (raw) => getDef(raw.id)).map((id) => getDef(id).name),
+    };
+  };
+
+  it('is found at the bottom or the top, and counted once', () => {
+    const expected = { total: 22, commanders: ['Doom'] };
+    expect(read(`${others}\n1 Loki\n1 Doom\n\n1 Doom\n`)).toEqual(expected);
+    expect(read(`${others}\n1 Loki\r\n\r\n1 Doom`)).toEqual(expected);
+    expect(read(`1 Doom\n\n${others}\n1 Doom\n1 Loki`)).toEqual(expected);
+    expect(read(`Commander\n1 Doom\n\nDeck\n1 Loki\n1 Doom\n${others}`)).toEqual(expected);
+  });
+
+  it("isn't guessed from a card that can't be one", () => {
+    expect(read(`1 Doom\n${others}\n\n1 Rock`).commanders).toEqual(['Doom']);
+  });
 });

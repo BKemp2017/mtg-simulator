@@ -9,6 +9,8 @@ export interface Entry {
   set?: string;
   num?: string;
   commander?: boolean;
+  /** Set apart from the rest of the list by an empty line, as Moxfield does with your commander. */
+  apart?: boolean;
 }
 export interface ParsedList {
   entries: Entry[];
@@ -21,13 +23,41 @@ const HEADING =
 const SKIPPED_SECTION = /^(side|maybe|consid|tokens|about|name)/;
 const COMMANDER_MARK = /\*CMDR\*|\[Commander[^\]]*\]/i;
 
+/** Fewer lines than this isn't a whole deck, so an empty line in it means nothing. */
+const SHORTEST_DECK_LIST = 15;
+
+/** Finds one or two cards alone at the top or bottom of a list without headings. */
+function linesSetApart(lines: string[]): (index: number) => boolean {
+  const none = () => false;
+  const first = lines.findIndex(Boolean);
+  const last = lines.findLastIndex(Boolean);
+  if (last - first < SHORTEST_DECK_LIST || lines.some((line) => HEADING.test(line))) return none;
+  const firstGap = lines.indexOf('', first);
+  const lastGap = lines.lastIndexOf('', last);
+  if (firstGap === -1 || firstGap > last) return none;
+  if (firstGap - first <= 2) return (index) => index < firstGap;
+  if (last - lastGap <= 2) return (index) => index > lastGap;
+  return none;
+}
+
+/** Some exports list the commander on its own and again with the other cards. It's still one card. */
+function withoutRepeats(entries: Entry[]): Entry[] {
+  const special = entries.filter((entry) => entry.commander || entry.apart);
+  const isRepeat = (entry: Entry) =>
+    entry.count === 1 &&
+    !special.includes(entry) &&
+    special.some(({ name }) => name.toLowerCase() === entry.name.toLowerCase());
+  return entries.filter((entry) => !isRepeat(entry));
+}
+
 /** Accepts TCGplayer Mass Entry, Moxfield, Archidekt and Arena style lines. */
 export function parseList(text: string): ParsedList {
   const entries: Entry[] = [];
   const bad: string[] = [];
   let section = '';
-  for (const raw of text.replace(/\r/g, '').split('\n')) {
-    const line = raw.trim();
+  const lines = text.split('\n').map((line) => line.trim());
+  const isApart = linesSetApart(lines);
+  for (const [index, line] of lines.entries()) {
     if (!line || line.startsWith('//') || line.startsWith('#')) continue;
     const heading = line.match(HEADING);
     if (heading) {
@@ -37,18 +67,21 @@ export function parseList(text: string): ParsedList {
     if (/^SB:/i.test(line) || SKIPPED_SECTION.test(section)) continue;
     const entry = parseLine(line);
     if (!entry) {
-      bad.push(raw);
+      bad.push(line);
       continue;
     }
     if (COMMANDER_MARK.test(line) || section.startsWith('commander')) entry.commander = true;
+    if (isApart(index)) entry.apart = true;
     const same = entries.find(
-      ({ name, commander }) =>
-        name.toLowerCase() === entry.name.toLowerCase() && commander === entry.commander,
+      ({ name, commander, apart }) =>
+        name.toLowerCase() === entry.name.toLowerCase() &&
+        commander === entry.commander &&
+        apart === entry.apart,
     );
     if (same) same.count += entry.count;
     else entries.push(entry);
   }
-  return { entries, bad };
+  return { entries: withoutRepeats(entries), bad };
 }
 
 /** "1 Terminate (CMR) 473 *F*" -> count, name, set and collector number. */
@@ -118,11 +151,17 @@ export interface FoundEntry {
   card: RawCard;
 }
 
-/** Uses the marked commander if there is one, then the first card, then any legend that fits the colors. */
+/**
+ * Uses the marked commander if there is one, then legends set apart from the list, then the first card,
+ * then any legend that fits the colors.
+ */
 export function guessCommander(found: FoundEntry[], define: (card: RawCard) => CardDef): string[] {
   const marked = found.filter(({ entry }) => entry.commander);
   if (marked.length) return marked.map(({ card }) => card.id).slice(0, 2);
   const isLegend = (item?: FoundEntry): item is FoundEntry => !!item && canCommand(define(item.card));
+  const apart = found.filter(({ entry }) => entry.apart);
+  if (apart.length && apart.every((item) => item.entry.count === 1 && isLegend(item)))
+    return apart.map(({ card }) => card.id);
   const [first, second] = found;
   if (first?.entry.count === 1 && isLegend(first)) {
     const areAPair = isLegend(second) && canPair(define(first.card)) && canPair(define(second.card));

@@ -79,7 +79,7 @@ Choose **Add a deck** and paste a list, with your commander first. These all wor
 8 Swamp
 ```
 
-That covers TCGplayer Mass Entry and exports from Moxfield, Archidekt and Arena. A set code picks that printing. You can also click any card in the deck view to choose different art.
+That covers TCGplayer Mass Entry and exports from Moxfield, Archidekt and Arena. If your commander sits alone at the top or bottom of the list, as in Moxfield's exports, it's recognized there and counted once. A set code picks that printing. You can also click any card in the deck view to choose different art.
 
 ### Edit a deck, or keep it in step with Moxfield
 
